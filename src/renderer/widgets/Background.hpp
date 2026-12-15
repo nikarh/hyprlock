@@ -30,6 +30,7 @@ class CBackground : public IWidget {
 
     void            updatePrimaryAsset();
     void            updatePendingAsset();
+    void            updateScAsset();
 
     const CTexture& getPrimaryAssetTex() const;
     const CTexture& getPendingAssetTex() const;

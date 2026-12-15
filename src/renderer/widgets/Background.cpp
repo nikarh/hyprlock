@@ -129,6 +129,13 @@ void CBackground::updatePendingAsset() {
     renderToFB(*pendingAsset, *pendingBlurredFB, blurPasses);
 }
 
+void CBackground::updateScAsset() {
+    if (scAsset || scResourceID == 0)
+        return;
+
+    scAsset = g_asyncResourceManager->getAssetByID(scResourceID);
+}
+
 const CTexture& CBackground::getPrimaryAssetTex() const {
     return (blurredFB->isAllocated()) ? blurredFB->m_cTex : *asset;
 }
@@ -208,6 +215,7 @@ void CBackground::renderToFB(const CTexture& tex, CFramebuffer& fb, int passes, 
 bool CBackground::draw(const SRenderData& data) {
     updatePrimaryAsset();
     updatePendingAsset();
+    updateScAsset();
 
     if (asset && asset->m_iType == TEXTURE_INVALID) {
         g_asyncResourceManager->unload(asset);

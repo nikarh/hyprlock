@@ -29,6 +29,7 @@ int main(int argc, char** argv, char** envp) {
     ASSERT(argParser.registerIntOption("grace", "g", "Seconds before authentication is required").has_value());
     ASSERT(argParser.registerBoolOption("immediate-render", "", "Draw background immediately (Don't wait for resources)").has_value());
     ASSERT(argParser.registerBoolOption("no-fade-in", "", "Disable the fade-in animation").has_value());
+    ASSERT(argParser.registerBoolOption("greeter", "", "Log in through greetd, as its greeter, instead of unlocking").has_value());
     ASSERT(argParser.registerStringOption("display", "", "Specify the Wayland display to connect to").has_value());
     ASSERT(argParser.registerIntOption("immediate", "", "[Deprecated] (Use \"--grace 0\" instead)").has_value());
 
@@ -65,6 +66,15 @@ int main(int argc, char** argv, char** envp) {
     bool immediateRender = argParser.getBool("immediate-render").value_or(false);
     bool noFadeIn        = argParser.getBool("no-fade-in").value_or(false);
 
+    const bool greeter = argParser.getBool("greeter").value_or(false);
+    if (greeter) {
+        graceSeconds = 0;
+        if (!getenv("GREETD_SOCK")) {
+            Log::logger->log(Log::CRIT, "--greeter only works when started by greetd, GREETD_SOCK is not set");
+            return 1;
+        }
+    }
+
     if (!quiet)
         printVersion();
 
@@ -88,7 +98,7 @@ int main(int argc, char** argv, char** envp) {
         g_pConfigManager->m_AnimationTree.setConfigForNode("fadeIn", false, 0.f, "default");
 
     try {
-        g_pHyprlock = makeUnique<CHyprlock>(argParser.getString("display").value_or(""), immediateRender, graceSeconds);
+        g_pHyprlock = makeUnique<CHyprlock>(argParser.getString("display").value_or(""), immediateRender, graceSeconds, greeter);
         g_pHyprlock->run();
     } catch (const std::exception& ex) {
         Log::logger->log(Log::CRIT, "Hyprlock threw: {}", ex.what());

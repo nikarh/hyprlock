@@ -257,6 +257,9 @@ void CConfigManager::init() {
     m_config.addConfigValue("auth:fingerprint:present_message", Hyprlang::STRING{"Scanning fingerprint"});
     m_config.addConfigValue("auth:fingerprint:retry_delay", Hyprlang::INT{250});
 
+    m_config.addConfigValue("greeter:exit_command", Hyprlang::STRING{"swaymsg exit"});
+    m_config.addConfigValue("greeter:state_file", Hyprlang::STRING{"/var/lib/hyprlock-greeter/state"});
+
     m_config.addConfigValue("animations:enabled", Hyprlang::INT{1});
 
     m_config.addSpecialCategory("background", Hyprlang::SSpecialCategoryOptions{.key = nullptr, .anonymousKeyBased = true});

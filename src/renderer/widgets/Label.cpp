@@ -1,3 +1,4 @@
+#include "../../auth/Greetd.hpp"
 #include "Label.hpp"
 #include "../Renderer.hpp"
 #include "../AsyncResourceManager.hpp"
@@ -182,7 +183,7 @@ CBox CLabel::getBoundingBoxWl() const {
 }
 
 void CLabel::onClick(uint32_t button, bool down, const Vector2D& pos) {
-    if (down && !onclickCommand.empty())
+    if (down && !onclickCommand.empty() && !(g_pGreetd && g_pGreetd->handleCommand(onclickCommand)))
         spawnAsync(onclickCommand);
 }
 

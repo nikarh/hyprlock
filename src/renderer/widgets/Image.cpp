@@ -1,3 +1,4 @@
+#include "../../auth/Greetd.hpp"
 #include "Image.hpp"
 #include "../Renderer.hpp"
 #include "../AsyncResourceManager.hpp"
@@ -239,7 +240,7 @@ CBox CImage::getBoundingBoxWl() const {
 }
 
 void CImage::onClick(uint32_t button, bool down, const Vector2D& pos) {
-    if (down && !onclickCommand.empty())
+    if (down && !onclickCommand.empty() && !(g_pGreetd && g_pGreetd->handleCommand(onclickCommand)))
         spawnAsync(onclickCommand);
 }
 

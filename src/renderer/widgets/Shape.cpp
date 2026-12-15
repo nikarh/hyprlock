@@ -1,3 +1,4 @@
+#include "../../auth/Greetd.hpp"
 #include "Shape.hpp"
 #include "../Renderer.hpp"
 #include "../../config/ConfigDataValues.hpp"
@@ -117,7 +118,7 @@ CBox CShape::getBoundingBoxWl() const {
 }
 
 void CShape::onClick(uint32_t button, bool down, const Vector2D& pos) {
-    if (down && !onclickCommand.empty())
+    if (down && !onclickCommand.empty() && !(g_pGreetd && g_pGreetd->handleCommand(onclickCommand)))
         spawnAsync(onclickCommand);
 }
 

@@ -29,12 +29,15 @@ struct SDMABUFModifier {
 
 class CHyprlock {
   public:
-    CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int gracePeriod);
+    CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int gracePeriod, const bool greeter);
     ~CHyprlock();
 
     void                       run();
 
     void                       fadeOutAndUnlock();
+
+    // Logged in: the compositor exits with the last frame still on the screen, for the session to take over
+    void                       finishGreeter();
 
     bool                       isFadingOutOrTerminating();
     bool                       isTerminating();
@@ -89,6 +92,7 @@ class CHyprlock {
     bool                             m_bCtrl     = false;
 
     bool                             m_bImmediateRender   = false;
+    bool                             m_greeter            = false;
     bool                             m_screencopyRequired = false;
 
     std::string                      m_sCurrentDesktop = "";
@@ -133,6 +137,7 @@ class CHyprlock {
     bool             m_lockAquired        = false;
     std::atomic_bool m_fadeOutOrTerminate = false;
     std::atomic_bool m_bTerminate         = false;
+    std::atomic_bool m_greeterFinished    = false;
 
     struct {
         wl_display*                      display         = nullptr;

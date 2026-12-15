@@ -1,9 +1,11 @@
 #include "hyprlock.hpp"
 #include "../helpers/Log.hpp"
+#include "../helpers/MiscFunctions.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../renderer/Renderer.hpp"
 #include "../renderer/AsyncResourceManager.hpp"
 #include "../auth/Auth.hpp"
+#include "../auth/Greetd.hpp"
 #include "../auth/Fingerprint.hpp"
 #include "./Dbus.hpp"
 #include "./Egl.hpp"
@@ -60,7 +62,8 @@ static bool screencopyRequired(bool clientFade = true) {
     return BGSCREENSHOT;
 }
 
-CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int graceSeconds) : m_screencopyRequired(screencopyRequired()) {
+CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int graceSeconds, const bool greeter) :
+    m_screencopyRequired(screencopyRequired()), m_greeter(greeter) {
     setMallocThreshold();
 
     m_sWaylandState.display = wl_display_connect(wlDisplay.empty() ? nullptr : std::string{wlDisplay}.c_str());
@@ -81,7 +84,7 @@ CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, con
     m_sCurrentDesktop         = SZCURRENTD;
 
     static const auto ENABLEFINGERPRINT = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:enabled");
-    g_dbus                              = makeUnique<CDbus>(*ENABLEFINGERPRINT);
+    g_dbus                              = makeUnique<CDbus>(*ENABLEFINGERPRINT && !m_greeter);
 }
 
 CHyprlock::~CHyprlock() {
@@ -416,7 +419,8 @@ void CHyprlock::run() {
 
     g_pAuth->start();
 
-    registerSignalAction(SIGUSR1, handleUnlockSignal, SA_RESTART);
+    // Nothing to unlock in a greeter
+    registerSignalAction(SIGUSR1, m_greeter ? SIG_IGN : handleUnlockSignal, SA_RESTART);
     registerSignalAction(SIGUSR2, handleForceUpdateSignal);
     registerSignalAction(SIGRTMIN, handlePollTerminate);
 
@@ -446,6 +450,10 @@ void CHyprlock::run() {
                     wl_display_cancel_read(m_sWaylandState.display);
                     continue;
                 }
+
+                // The compositor is gone, as it should be
+                if (m_greeterFinished && (pollfds[0].revents & POLLHUP))
+                    _exit(0);
 
                 for (size_t i = 0; i < fdcount; ++i) {
                     RASSERT(!(pollfds[i].revents & POLLHUP), "[core] Disconnected from pollfd id {}", i);
@@ -565,6 +573,12 @@ void CHyprlock::fadeOutAndUnlock() {
     g_pRenderer->startFadeOut(true);
 
     renderAllOutputs();
+}
+
+void CHyprlock::finishGreeter() {
+    static const auto EXITCOMMAND = g_pConfigManager->getValue<Hyprlang::STRING>("greeter:exit_command");
+    m_greeterFinished             = true;
+    spawnAsync(*EXITCOMMAND);
 }
 
 bool CHyprlock::isFadingOutOrTerminating() {
@@ -723,6 +737,10 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
                 m_sPasswordState.passBuffer.pop_back();
             m_sPasswordState.passBuffer = m_sPasswordState.passBuffer.substr(0, m_sPasswordState.passBuffer.length() - 1);
         }
+    } else if (g_pGreetd && (SYM == XKB_KEY_Up || SYM == XKB_KEY_Down)) {
+        g_pGreetd->selectUser(SYM == XKB_KEY_Up ? -1 : 1);
+    } else if (g_pGreetd && (SYM == XKB_KEY_Left || SYM == XKB_KEY_Right)) {
+        g_pGreetd->selectSession(SYM == XKB_KEY_Left ? -1 : 1);
     } else if (SYM == XKB_KEY_Caps_Lock) {
         m_bCapsLock = !m_bCapsLock;
     } else if (SYM == XKB_KEY_Num_Lock) {

@@ -2,6 +2,7 @@
 #include "../../helpers/Log.hpp"
 #include "../../core/hyprlock.hpp"
 #include "../../auth/Auth.hpp"
+#include "../../auth/Greetd.hpp"
 #include <chrono>
 #include <hyprgraphics/resource/resources/TextResource.hpp>
 #include <unistd.h>
@@ -196,6 +197,14 @@ IWidget::SFormatResult IWidget::formatString(std::string in) {
         Log::logger->log(Log::WARN, "Error in formatString, user_gecos null. Errno: ", errno);
 
     IWidget::SFormatResult result;
+    if (g_pGreetd) {
+        // The user that logs in, not the one the greeter runs as
+        if (in.contains("$DESC") || in.contains("$USER") || in.contains("$SESSION"))
+            result.allowForceUpdate = true;
+        replaceInString(in, "$DESC", g_pGreetd->userDescription());
+        replaceInString(in, "$USER", g_pGreetd->userName());
+        replaceInString(in, "$SESSION", g_pGreetd->sessionName());
+    }
     replaceInString(in, "$DESC", std::string{user_gecos ? user_gecos : ""});
     replaceInString(in, "$USER", std::string{username ? username : ""});
     replaceInString(in, "<br/>", std::string{"\n"});

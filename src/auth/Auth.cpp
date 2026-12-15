@@ -1,6 +1,7 @@
 #include "Auth.hpp"
 #include "Pam.hpp"
 #include "Fingerprint.hpp"
+#include "Greetd.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../core/hyprlock.hpp"
 #include "src/helpers/Log.hpp"
@@ -9,6 +10,11 @@
 #include <memory>
 
 CAuth::CAuth() {
+    if (g_pHyprlock->m_greeter) {
+        m_vImpls.emplace_back(makeShared<CGreetd>());
+        return;
+    }
+
     static const auto ENABLEPAM = g_pConfigManager->getValue<Hyprlang::INT>("auth:pam:enabled");
     if (*ENABLEPAM)
         m_vImpls.emplace_back(makeShared<CPam>());

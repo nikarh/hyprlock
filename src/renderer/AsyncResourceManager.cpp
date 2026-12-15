@@ -165,7 +165,8 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
     while (!gathered) {
         wl_display_flush(display);
         if (wl_display_prepare_read(display) == 0) {
-            if (poll(pollfds, fdcount, /* 100ms timeout */ 100) < 0) {
+            // Finished resources only add a timer, which doesn't wake this up
+            if (poll(pollfds, fdcount, /* 5ms timeout */ 5) < 0) {
                 RASSERT(errno == EINTR, "[core] Polling fds failed with {}", errno);
                 wl_display_cancel_read(display);
                 continue;

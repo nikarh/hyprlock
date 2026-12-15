@@ -24,6 +24,7 @@ class CFingerprint : public IAuthImplementation {
 
   private:
     struct SDBUSState {
+        std::unique_ptr<sdbus::IProxy> manager;
         std::unique_ptr<sdbus::IProxy> device;
 
         bool                           abort        = false;
@@ -42,7 +43,8 @@ class CFingerprint : public IAuthImplementation {
 
     void        handleVerifyStatus(const std::string& result, const bool done);
 
-    bool        createDeviceProxy();
+    void        requestDevice();
+    void        createDeviceProxy(const sdbus::ObjectPath& path);
     void        claimDevice();
     void        startVerify(bool isRetry = false);
     bool        stopVerify();

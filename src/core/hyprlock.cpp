@@ -388,16 +388,22 @@ void CHyprlock::run() {
     else
         Log::logger->log(Log::INFO, "Skipping screencopy");
 
+    // Widgets read the auth state when they are rendered. It is started once the session is locked.
+    g_pAuth = makeUnique<CAuth>();
+
+    // Creates the widgets, so their text is loaded together with the images
+    createPrelockSurfaces();
+    prerender();
+
     if (!g_pHyprlock->m_bImmediateRender)
         // Gather background resources and screencopy frames before locking the screen.
         // We need to do this because as soon as we lock the screen, workspaces frames can no longer be captured. It either won't work at all, or we will capture hyprlock itself.
         // Bypass with --immediate-render (can cause the background first rendering a solid color and missing or inaccurate screencopy frames)
         g_asyncResourceManager->gatherInitialResources(m_sWaylandState.display);
 
-    // Widgets read the auth state when they are rendered. It is started once the session is locked.
-    g_pAuth = makeUnique<CAuth>();
-
+    // Now with all the resources
     prerender();
+    waitForFrame();
 
     // Failed to lock the session
     if (!acquireSessionLock()) {
@@ -817,55 +823,50 @@ bool CHyprlock::dispatchUntil(const std::function<bool()>& condition, std::chron
 }
 
 // Compositors may blank the outputs as soon as they get the lock request (sway does) until the first lock surface
-// frame. That frame is slow: widgets get created, textures uploaded. So render it before locking, to an overlay.
-// With the fade at 0 it shows the captured desktop, so nothing changes on the screen.
-void CHyprlock::prerender() {
-    if (m_bImmediateRender || !m_screencopyRequired || m_sWaylandState.hyprlandSurface || !m_sWaylandState.layerShell)
+// frame. That frame is slow: widgets get created, textures uploaded. So it is rendered before locking.
+void CHyprlock::createPrelockSurfaces() {
+    if (m_bImmediateRender || !m_screencopyRequired || m_sWaylandState.hyprlandSurface || !m_sWaylandState.layerShell || !m_sWaylandState.shm)
         return;
 
     for (auto& o : m_vOutputs) {
         if (o->done)
-            o->m_prerenderSurface = makeUnique<CSessionLockSurface>(o, CSessionLockSurface::ROLE_PRERENDER);
+            o->m_prelockSurface = makeUnique<CPrelockSurface>(o);
     }
 
-    const auto ALL = [this](const std::function<bool(const CSessionLockSurface&)>& pred) {
-        return std::ranges::all_of(m_vOutputs, [&pred](const auto& o) { return !o->m_prerenderSurface || pred(*o->m_prerenderSurface); });
-    };
+    // Answered right away
+    dispatchUntil([this] { return std::ranges::all_of(m_vOutputs, [](const auto& o) { return !o->m_prelockSurface || o->m_prelockSurface->configured; }); },
+                  std::chrono::milliseconds(100));
+}
 
-    // An output that is off never sends frame callbacks. Locking must not depend on any of this.
-    if (!dispatchUntil([&] { return ALL([](const auto& s) { return s.frames() > 0; }) && g_asyncResourceManager->idle(); }, std::chrono::milliseconds(250))) {
-        Log::logger->log(Log::WARN, "Prerendering timed out, the screen may blank for a moment");
-        return;
-    }
-
-    // Now everything is loaded, render the first frame of the lock surfaces. Only presenting it is left for later.
+void CHyprlock::prerender() {
     for (auto& o : m_vOutputs) {
-        if (!o->m_prerenderSurface)
+        if (!o->m_prelockSurface || !o->m_prelockSurface->configured)
             continue;
 
-        o->createSessionLockSurface();
-        o->m_sessionLockSurface->prepare(*o->m_prerenderSurface);
+        if (!o->m_sessionLockSurface)
+            o->createSessionLockSurface();
+
+        o->m_sessionLockSurface->prepare(*o->m_prelockSurface);
     }
+}
 
-    // Frame callbacks come right after the compositor has rendered a frame, so locking right
-    // after one leaves the whole refresh interval to present the lock surface before the compositor renders again.
-    std::vector<uint32_t> frames;
-    for (auto& o : m_vOutputs) {
-        frames.emplace_back(o->m_prerenderSurface ? o->m_prerenderSurface->frames() : 0);
+// Frame callbacks come right after the compositor has rendered a frame. Locking right after one leaves the whole refresh
+// interval to present the lock surfaces before the compositor renders again.
+void CHyprlock::waitForFrame() {
+    // An idle compositor renders the first one immediately, anywhere between two refreshes. The next one is in sync.
+    for (int i = 0; i < 2; ++i) {
+        for (auto& o : m_vOutputs) {
+            if (o->m_prelockSurface)
+                o->m_prelockSurface->requestFrame();
+        }
+
+        // Outputs that are off never send one. Locking must not depend on it.
+        const bool DONE = dispatchUntil([this] { return std::ranges::none_of(m_vOutputs, [](const auto& o) { return o->m_prelockSurface && o->m_prelockSurface->framePending(); }); },
+                                        std::chrono::milliseconds(50));
+
+        if (!DONE)
+            break;
     }
-
-    dispatchUntil(
-        [&] {
-            for (size_t i = 0; i < std::min(frames.size(), m_vOutputs.size()); ++i) {
-                if (m_vOutputs[i]->m_prerenderSurface && m_vOutputs[i]->m_prerenderSurface->frames() > frames[i] + 1)
-                    m_vOutputs[i]->m_prerenderSurface->hold();
-            }
-
-            return ALL([](const auto& s) { return !s.hasPendingFrame(); });
-        },
-        std::chrono::milliseconds(100));
-
-    Log::logger->log(Log::INFO, "Prerendered the lock screen");
 }
 
 bool CHyprlock::acquireSessionLock() {
@@ -900,11 +901,11 @@ bool CHyprlock::acquireSessionLock() {
             o->createSessionLockSurface();
     }
 
-    // Get configured and render right away, then the overlays are covered
+    // Get configured and present the first frame right away
     wl_display_roundtrip(m_sWaylandState.display);
 
     for (auto& o : m_vOutputs) {
-        o->m_prerenderSurface.reset();
+        o->m_prelockSurface.reset();
     }
 
     return true;

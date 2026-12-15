@@ -10,11 +10,17 @@
 #include "./Dbus.hpp"
 #include "./Egl.hpp"
 #include "./Seat.hpp"
+#include "./Standby.hpp"
+#include <array>
 #include <chrono>
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <sys/wait.h>
 #include <sys/poll.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/timerfd.h>
+#include <sys/un.h>
 #include <fcntl.h>
 #include <csignal>
 #include <unistd.h>
@@ -62,17 +68,22 @@ static bool screencopyRequired(bool clientFade = true) {
     return BGSCREENSHOT;
 }
 
-CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int graceSeconds, const bool greeter) :
-    m_screencopyRequired(screencopyRequired()), m_greeter(greeter) {
+CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int graceSeconds, const bool greeter, const bool standby) :
+    m_greeter(greeter), m_screencopyRequired(screencopyRequired()), m_standby(standby), m_displayName(wlDisplay), m_graceSeconds(graceSeconds) {
     setMallocThreshold();
 
+    // Before any of it is loaded
+    if (m_standby)
+        m_loadedFiles = describeFiles();
+
     m_sWaylandState.display = wl_display_connect(wlDisplay.empty() ? nullptr : std::string{wlDisplay}.c_str());
+    if (!m_sWaylandState.display && m_standby) {
+        Log::logger->log(Log::CRIT, "Couldn't connect to a wayland compositor");
+        _exit(Standby::EXIT_NO_COMPOSITOR);
+    }
     RASSERT(m_sWaylandState.display, "Couldn't connect to a wayland compositor");
 
-    if (graceSeconds > 0)
-        m_tGraceEnds = std::chrono::system_clock::now() + std::chrono::seconds(graceSeconds);
-    else
-        m_tGraceEnds = std::chrono::system_clock::from_time_t(0);
+    startGrace();
 
     static const auto IMMEDIATERENDER = g_pConfigManager->getValue<Hyprlang::INT>("general:immediate_render");
     m_bImmediateRender                = immediateRender || *IMMEDIATERENDER;
@@ -83,6 +94,13 @@ CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, con
 
     static const auto ENABLEFINGERPRINT = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:enabled");
     g_dbus                              = makeUnique<CDbus>(*ENABLEFINGERPRINT && !m_greeter);
+}
+
+void CHyprlock::startGrace() {
+    if (m_graceSeconds > 0)
+        m_tGraceEnds = std::chrono::system_clock::now() + std::chrono::seconds(m_graceSeconds);
+    else
+        m_tGraceEnds = std::chrono::system_clock::from_time_t(0);
 }
 
 CHyprlock::~CHyprlock() {
@@ -388,7 +406,9 @@ void CHyprlock::run() {
 
     Log::logger->log(Log::INFO, "Running on {}", m_sCurrentDesktop);
 
-    if (m_screencopyRequired)
+    if (m_screencopyRequired && m_standby)
+        g_asyncResourceManager->reserveScreencopyFrames(); // the desktop is captured when asked to lock
+    else if (m_screencopyRequired)
         g_asyncResourceManager->enqueueScreencopyFrames();
     else
         Log::logger->log(Log::INFO, "Skipping screencopy");
@@ -408,6 +428,8 @@ void CHyprlock::run() {
 
     // Now with all the resources
     prerender();
+    if (m_standby)
+        waitForRequest();
     waitForFrame();
 
     // Failed to lock the session
@@ -885,6 +907,152 @@ void CHyprlock::waitForFrame() {
     }
 }
 
+std::string CHyprlock::describeOutputs() {
+    std::string desc;
+    for (const auto& o : m_vOutputs) {
+        desc += std::format("{} {} {}x{} {} {} {}", o->m_ID, o->stringPort, o->size.x, o->size.y, o->scale, sc<int>(o->transform), o->done);
+        if (const auto& P = o->m_prelockSurface)
+            desc += std::format(" {} {}x{} {}", P->configured, P->logicalSize.x, P->logicalSize.y, P->fractionalScale);
+        desc += "\n";
+    }
+    return desc;
+}
+
+std::string CHyprlock::describeFiles() {
+    auto paths = g_pConfigManager->m_configPaths;
+    for (const auto& c : g_pConfigManager->getWidgetConfigs()) {
+        if (c.type == "background" || c.type == "image")
+            paths.emplace_back(absolutePath(std::any_cast<Hyprlang::STRING>(c.values.at("path")), ""));
+    }
+
+    std::string desc;
+    for (const auto& p : paths) {
+        struct stat st = {};
+        if (stat(p.c_str(), &st) == 0)
+            desc += std::format("{} {} {} {}.{}\n", p, st.st_ino, st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
+    }
+    return desc;
+}
+
+void CHyprlock::waitForRequest() {
+    const auto  PATH = Standby::socketPath(m_displayName);
+    sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = {}};
+    RASSERT(!PATH.empty() && PATH.size() < sizeof(addr.sun_path), "No path for the socket, is XDG_RUNTIME_DIR set?");
+    std::ranges::copy(PATH, addr.sun_path);
+
+    CFileDescriptor listener{socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
+    CFileDescriptor minute{timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK)};
+    unlink(PATH.c_str());
+    RASSERT(listener.isValid() && minute.isValid() && bind(listener.get(), rc<sockaddr*>(&addr), sizeof(addr)) == 0 && listen(listener.get(), 4) == 0, "Couldn't listen on {}: {}",
+            PATH, std::strerror(errno));
+
+    const auto OUTPUTS = describeOutputs();
+
+    // Started again for the new state. Until then hyprlock-client starts a hyprlock of its own.
+    const auto RESTART = [&](std::string_view why) {
+        Log::logger->log(Log::INFO, "Standby is outdated: {}", why);
+        unlink(PATH.c_str());
+        listener.reset();
+        // Changes of the outputs come in groups
+        dispatchUntil([] { return false; }, std::chrono::milliseconds(300));
+        std::fflush(nullptr);
+        _exit(0);
+    };
+
+    // The time and the date have to be right when locking, but nobody sees them until then
+    const auto ARMMINUTE = [&] {
+        itimerspec next       = {};
+        next.it_value.tv_sec  = (time(nullptr) / 60 + 1) * 60;
+        next.it_value.tv_nsec = 10000000;
+        timerfd_settime(minute.get(), TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &next, nullptr);
+    };
+    ARMMINUTE();
+
+    Log::logger->log(Log::INFO, "Standing by on {}", PATH);
+
+    int client = -1;
+    while (client < 0) {
+        while (wl_display_prepare_read(m_sWaylandState.display) != 0) {
+            wl_display_dispatch_pending(m_sWaylandState.display);
+        }
+        wl_display_flush(m_sWaylandState.display);
+
+        if (describeOutputs() != OUTPUTS) {
+            wl_display_cancel_read(m_sWaylandState.display);
+            RESTART("outputs changed");
+        }
+
+        std::array<pollfd, 3> fds = {{
+            {.fd = wl_display_get_fd(m_sWaylandState.display), .events = POLLIN, .revents = 0},
+            {.fd = listener.get(), .events = POLLIN, .revents = 0},
+            {.fd = minute.get(), .events = POLLIN, .revents = 0},
+        }};
+
+        // Finished resources are only noticed through timers
+        const bool LOADING = g_asyncResourceManager->pending();
+        const int  RET     = poll(fds.data(), fds.size(), LOADING ? 2 : -1);
+
+        if (RET > 0 && (fds[0].revents & POLLIN))
+            wl_display_read_events(m_sWaylandState.display);
+        else
+            wl_display_cancel_read(m_sWaylandState.display);
+
+        if (wl_display_dispatch_pending(m_sWaylandState.display) < 0 || (RET > 0 && (fds[0].revents & (POLLHUP | POLLERR)))) {
+            Log::logger->log(Log::INFO, "The compositor is gone");
+            unlink(PATH.c_str());
+            _exit(Standby::EXIT_NO_COMPOSITOR);
+        }
+
+        if (LOADING)
+            processTimers();
+
+        if (RET <= 0)
+            continue;
+
+        if (fds[2].revents) {
+            uint64_t expirations = 0;
+            // Fails when the clock was changed, the time has to be updated then too
+            [[maybe_unused]] const auto LEN = read(minute.get(), &expirations, sizeof(expirations));
+            ARMMINUTE();
+
+            if (describeFiles() != m_loadedFiles)
+                RESTART("config or images changed");
+
+            // Timers that were set a minute ago would be just about to fire
+            processTimers(std::chrono::seconds(5));
+        }
+
+        if (!fds[1].revents)
+            continue;
+
+        client = accept4(listener.get(), nullptr, nullptr, SOCK_CLOEXEC);
+        if (client < 0)
+            continue;
+
+        if (describeFiles() != m_loadedFiles) {
+            close(client);
+            RESTART("config or images changed");
+        }
+
+        // It gave up waiting and locked on its own, maybe the session is even unlocked again
+        if (send(client, &Standby::ACCEPTED, 1, MSG_NOSIGNAL) != 1) {
+            close(client);
+            client = -1;
+        }
+    }
+
+    Log::logger->log(Log::INFO, "Asked to lock");
+    notifyWhenLocked(client);
+    unlink(PATH.c_str());
+    startGrace();
+
+    if (m_screencopyRequired) {
+        g_asyncResourceManager->enqueueScreencopyFrames();
+        g_asyncResourceManager->gatherInitialResources(m_sWaylandState.display);
+    }
+    prerender();
+}
+
 bool CHyprlock::acquireSessionLock() {
     Log::logger->log(Log::INFO, "Locking session");
     m_sLockState.lock = makeShared<CCExtSessionLockV1>(m_sWaylandState.sessionLock->sendLock());
@@ -981,8 +1149,8 @@ void CHyprlock::notifyLocked() {
     if (m_lockedFd < 0 || !m_sLockState.locked)
         return;
 
-    const char LOCKED = 1;
-    if (write(m_lockedFd, &LOCKED, 1) != 1)
+    // Not write(), a SIGPIPE would end the lock screen if nobody waits anymore
+    if (send(m_lockedFd, &Standby::LOCKED, 1, MSG_NOSIGNAL) != 1)
         Log::logger->log(Log::WARN, "Couldn't report that the session is locked");
     close(m_lockedFd);
     m_lockedFd = -1;
@@ -1054,7 +1222,7 @@ ASP<CTimer> CHyprlock::addTimer(const std::chrono::system_clock::duration& timeo
     return T;
 }
 
-void CHyprlock::processTimers() {
+void CHyprlock::processTimers(std::chrono::system_clock::duration ahead) {
     // do timers
     m_sLoopState.timersMutex.lock();
     auto timerscpy = m_vTimers;
@@ -1063,7 +1231,7 @@ void CHyprlock::processTimers() {
     std::vector<ASP<CTimer>> passed;
 
     for (auto& t : timerscpy) {
-        if (t->passed() && !t->cancelled()) {
+        if (t->passed(ahead) && !t->cancelled()) {
             t->call(t);
             passed.push_back(t);
         }

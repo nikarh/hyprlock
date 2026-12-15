@@ -119,6 +119,12 @@ void CAsyncResourceManager::enqueueStaticAssets() {
     }
 }
 
+void CAsyncResourceManager::reserveScreencopyFrames() {
+    for (const auto& MON : g_pHyprlock->m_vOutputs) {
+        m_assets.emplace(resourceIDForScreencopy(MON->stringPort), SPreloadedTexture{.texture = nullptr, .refs = 1});
+    }
+}
+
 void CAsyncResourceManager::enqueueScreencopyFrames() {
     if (g_pHyprlock->m_vOutputs.empty())
         return;
@@ -195,6 +201,9 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
             break;
         }
 
+        // Happens when the output is off, there is nothing to wait for
+        std::erase_if(m_scFrames, [](const auto& f) { return f->m_failed; });
+
         gathered = m_resources.empty() && m_scFrames.empty();
     }
 
@@ -204,6 +213,11 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
 
 bool CAsyncResourceManager::checkIdPresent(ResourceID id) {
     return m_assets.contains(id);
+}
+
+bool CAsyncResourceManager::pending() {
+    std::lock_guard<std::mutex> lg(m_resourcesMutex);
+    return !m_resources.empty();
 }
 
 void CAsyncResourceManager::unload(ASP<CTexture> texture) {

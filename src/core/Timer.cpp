@@ -5,8 +5,8 @@ CTimer::CTimer(std::chrono::system_clock::duration timeout, std::function<void(A
     expires = std::chrono::system_clock::now() + timeout;
 }
 
-bool CTimer::passed() {
-    return std::chrono::system_clock::now() > expires;
+bool CTimer::passed(std::chrono::system_clock::duration ahead) {
+    return std::chrono::system_clock::now() + ahead > expires;
 }
 
 void CTimer::cancel() {

@@ -37,6 +37,9 @@ class CConfigManager {
 
     std::string                                m_configCurrentPath;
 
+    // The config and everything it sources
+    std::vector<std::string>                   m_configPaths;
+
     Hyprutils::Animation::CAnimationConfigTree m_AnimationTree;
 
   private:

@@ -219,7 +219,7 @@ CConfigManager::CConfigManager(const char* configPath) :
                                                   .throwAllErrors     = true,
                                                   .allowMissingConfig = false,
                                               }) {
-    ;
+    m_configPaths.emplace_back(configPath);
 }
 
 inline static constexpr auto GRADIENTCONFIG = [](const char* default_value) -> Hyprlang::CUSTOMTYPE {
@@ -595,6 +595,7 @@ std::optional<std::string> CConfigManager::handleSource(const std::string& comma
         // allow for nested config parsing
         auto backupConfigPath = m_configCurrentPath;
         m_configCurrentPath   = PATH;
+        m_configPaths.emplace_back(PATH);
 
         m_config.parseFile(PATH.c_str());
 

@@ -32,6 +32,7 @@ class CScreencopyFrame {
     ASP<CTexture>               m_asset;
 
     bool                        m_ready = false;
+    bool                        m_failed = false;
 
   private:
     UP<ISCFrame> m_frame = nullptr;

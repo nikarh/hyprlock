@@ -25,6 +25,26 @@ login screen. `main` is upstream's `main` with my commits on top.
 
 The first frame needs `wlr-layer-shell` and `wlr-screencopy`. Without them it locks like upstream does.
 
+### Standby
+
+Starting takes most of the time it takes to lock, more so on a laptop with a slow CPU on battery. `hyprlock --standby`
+does it in advance: it loads everything and draws the first frame, then waits. `hyprlock-client` asks it to lock, which
+takes about 30 ms, and returns once the session is locked, like `--daemonize`. Most of that is the wait for the
+compositor that avoids the black flash.
+
+If there is no standby that answers, `hyprlock-client` starts hyprlock, with the arguments it was given. So it is always
+safe to use instead of hyprlock. For sway:
+
+```
+exec systemctl --user import-environment WAYLAND_DISPLAY && systemctl --user restart hyprlock-standby
+exec swayidle -w before-sleep hyprlock-client
+bindsym --locked $mod+Shift+Delete exec hyprlock-client
+```
+
+It locks once and exits after the unlock, so nothing is left over from one lock to the next. The service then starts the
+next one, also when the outputs, the config or an image in it change. While it waits it wakes up once a minute, for the
+labels.
+
 ### Login screen
 
 `hyprlock --greeter` is a [greetd](https://sr.ht/~kennylevinsen/greetd/) greeter, so that the login screen can look

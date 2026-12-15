@@ -161,8 +161,15 @@ protocolnew("stable/viewporter" "viewporter" false)
 protocolnew("staging/cursor-shape" "cursor-shape-v1" false)
 protocolnew("stable/tablet" "tablet-v2" false)
 
+# Locks with a running hyprlock --standby
+add_executable(hyprlock-client client/main.cpp)
+
 # Installation
-install(TARGETS hyprlock)
+install(TARGETS hyprlock hyprlock-client)
+
+configure_file(assets/hyprlock-standby.service.in hyprlock-standby.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/hyprlock-standby.service
+        DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
 
 install(FILES ${CMAKE_SOURCE_DIR}/pam/hyprlock
         DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/pam.d)

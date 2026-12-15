@@ -204,13 +204,15 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
     switch (matchResult) {
         case MATCH_INVALID: Log::logger->log(Log::WARN, "fprint: unknown status: {}", result); break;
         case MATCH_NO_MATCH:
-            stopVerify();
             if (m_sDBUSState.retries >= 3) {
+                stopVerify();
                 m_sFailureReason = "Fingerprint auth disabled (too many failed attempts)";
             } else {
-                done                         = false;
-                static const auto RETRYDELAY = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:retry_delay");
-                g_pHyprlock->addTimer(std::chrono::milliseconds(*RETRYDELAY), [](ASP<CTimer> self, void* data) { ((CFingerprint*)data)->startVerify(true); }, this);
+                done = false;
+                stopVerify([this] {
+                    static const auto RETRYDELAY = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:retry_delay");
+                    g_pHyprlock->addTimer(std::chrono::milliseconds(*RETRYDELAY), [](ASP<CTimer> self, void* data) { ((CFingerprint*)data)->startVerify(true); }, this);
+                });
                 m_sFailureReason = "Fingerprint did not match";
             }
             break;
@@ -295,18 +297,21 @@ void CFingerprint::startVerify(bool isRetry) {
     });
 }
 
-bool CFingerprint::stopVerify() {
+// Async, because fprintd may only answer once the finger is off the reader.
+void CFingerprint::stopVerify(const std::function<void()>& onStopped) {
     m_sDBUSState.verifying = false;
     if (!m_sDBUSState.device)
-        return false;
-    try {
-        m_sDBUSState.device->callMethod("VerifyStop").onInterface(DEVICE);
-    } catch (sdbus::Error& e) {
-        Log::logger->log(Log::WARN, "fprint: could not stop verifying, {}", e.what());
-        return false;
-    }
-    Log::logger->log(Log::INFO, "fprint: stopped verification");
-    return true;
+        return;
+
+    m_sDBUSState.device->callMethodAsync("VerifyStop").onInterface(DEVICE).uponReplyInvoke([onStopped](std::optional<sdbus::Error> e) {
+        if (e)
+            Log::logger->log(Log::WARN, "fprint: could not stop verifying, {}", e->what());
+        else
+            Log::logger->log(Log::INFO, "fprint: stopped verification");
+
+        if (onStopped && !g_pHyprlock->isFadingOutOrTerminating())
+            onStopped();
+    });
 }
 
 bool CFingerprint::releaseDevice() {

@@ -2,6 +2,7 @@
 
 #include "Auth.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,6 +48,6 @@ class CFingerprint : public IAuthImplementation {
     void        createDeviceProxy(const sdbus::ObjectPath& path);
     void        claimDevice();
     void        startVerify(bool isRetry = false);
-    bool        stopVerify();
+    void        stopVerify(const std::function<void()>& onStopped = nullptr);
     bool        releaseDevice();
 };

@@ -22,6 +22,7 @@ class COutput {
     std::string             stringDesc = "";
 
     UP<CSessionLockSurface> m_sessionLockSurface;
+    UP<CSessionLockSurface> m_prerenderSurface;
 
     SP<CCWlOutput>          m_wlOutput = nullptr;
 

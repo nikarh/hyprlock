@@ -76,6 +76,7 @@ class CHyprlock {
     SP<CCWpViewporter>               getViewporter();
     SP<CCHyprlandSurfaceManagerV1>   getHyprlandSurfaceMgr();
     SP<CCZwlrScreencopyManagerV1>    getScreencopy();
+    SP<CCZwlrLayerShellV1>           getLayerShell();
     SP<CCWlShm>                      getShm();
 
     int32_t                          m_iKeebRepeatRate  = 25;
@@ -123,6 +124,10 @@ class CHyprlock {
     void        removeDmabufListener();
 
   private:
+    void             prerender();
+    // Dispatches wayland events and timers until the condition holds. Returns false on a timeout.
+    bool             dispatchUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout);
+
     bool             m_lockAquired        = false;
     std::atomic_bool m_fadeOutOrTerminate = false;
     std::atomic_bool m_bTerminate         = false;
@@ -136,6 +141,7 @@ class CHyprlock {
         SP<CCWpViewporter>               viewporter      = nullptr;
         SP<CCHyprlandSurfaceManagerV1>   hyprlandSurface = nullptr;
         SP<CCZwlrScreencopyManagerV1>    screencopy      = nullptr;
+        SP<CCZwlrLayerShellV1>           layerShell      = nullptr;
         SP<CCWlShm>                      shm             = nullptr;
         uint32_t                         dmabufName      = 0;
         uint32_t                         dmabufVersion   = 0;

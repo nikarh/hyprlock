@@ -57,6 +57,8 @@ class CAsyncResourceManager {
     void          gatherInitialResources(wl_display* display);
 
     bool          checkIdPresent(ResourceID id);
+    // True when nothing is loading
+    bool          idle();
 
   private:
     // Returns whether or not the id was already requested.

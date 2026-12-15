@@ -5,6 +5,7 @@
 #include "../core/AnimationManager.hpp"
 #include "../helpers/Log.hpp"
 #include "../renderer/Renderer.hpp"
+#include <GLES3/gl32.h>
 
 CSessionLockSurface::~CSessionLockSurface() {
     if (frameCallback)
@@ -17,7 +18,7 @@ CSessionLockSurface::~CSessionLockSurface() {
         wl_egl_window_destroy(eglWindow);
 }
 
-CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput) :
+CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput, eRole role) :
     m_outputRef(pOutput), m_outputID(pOutput->m_ID), surface(makeShared<CCWlSurface>(g_pHyprlock->getCompositor()->sendCreateSurface())) {
     RASSERT(surface, "Couldn't create wl_surface");
 
@@ -50,10 +51,87 @@ CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput) :
     if (!PVIEWPORTER)
         Log::logger->log(Log::INFO, "No viewporter support! Oops, won't be able to scale!");
 
-    lockSurface = makeShared<CCExtSessionLockSurfaceV1>(g_pHyprlock->getSessionLock()->sendGetLockSurface(surface->resource(), pOutput->m_wlOutput->resource()));
+    if (role == ROLE_PRERENDER) {
+        layerSurface = makeShared<CCZwlrLayerSurfaceV1>(
+            g_pHyprlock->getLayerShell()->sendGetLayerSurface(surface->resource(), pOutput->m_wlOutput->resource(), ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "hyprlock"));
+        RASSERT(layerSurface, "Couldn't create zwlr_layer_surface_v1");
+
+        layerSurface->setConfigure([this](CCZwlrLayerSurfaceV1* r, uint32_t serial, uint32_t width, uint32_t height) { configure({(double)width, (double)height}, serial); });
+        layerSurface->setClosed([this](CCZwlrLayerSurfaceV1* r) {
+            readyForFrame = false;
+            m_hold        = true;
+            frameCallback.reset();
+        });
+
+        layerSurface->sendSetSize(0, 0);
+        layerSurface->sendSetAnchor((zwlrLayerSurfaceV1Anchor)(ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                                               ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT));
+        layerSurface->sendSetExclusiveZone(-1);
+
+        // Input goes to whatever is below until the session is locked
+        const auto REGION = makeShared<CCWlRegion>(g_pHyprlock->getCompositor()->sendCreateRegion());
+        surface->sendSetInputRegion(REGION.get());
+
+        surface->sendCommit();
+        return;
+    }
+
+    if (g_pHyprlock->getSessionLock())
+        assignLockRole();
+}
+
+void CSessionLockSurface::assignLockRole() {
+    const auto POUTPUT = m_outputRef.lock();
+
+    lockSurface = makeShared<CCExtSessionLockSurfaceV1>(g_pHyprlock->getSessionLock()->sendGetLockSurface(surface->resource(), POUTPUT->m_wlOutput->resource()));
     RASSERT(lockSurface, "Couldn't create ext_session_lock_surface_v1");
 
     lockSurface->setConfigure([this](CCExtSessionLockSurfaceV1* r, uint32_t serial, uint32_t width, uint32_t height) { configure({(double)width, (double)height}, serial); });
+}
+
+void CSessionLockSurface::prepare(const CSessionLockSurface& prerendered) {
+    fractionalScale = prerendered.fractionalScale;
+    appliedScale    = fractionalScale;
+    logicalSize     = prerendered.logicalSize;
+    size            = prerendered.size;
+
+    if (!resizeEglSurface())
+        return;
+
+    g_pRenderer->renderLock(*this);
+    glFlush();
+    m_prepared = true;
+}
+
+bool CSessionLockSurface::resizeEglSurface() {
+    if (eglWindow && eglSurface) {
+        Log::logger->log(Log::INFO, "Resizing existing eglWindow");
+        wl_egl_window_resize(eglWindow, size.x, size.y, 0, 0);
+        return true;
+    }
+
+    if (eglWindow)
+        wl_egl_window_destroy(eglWindow);
+
+    eglWindow = wl_egl_window_create((wl_surface*)surface->resource(), size.x, size.y);
+    if (!eglWindow) {
+        // Only fails when unable to allocate the wl_egl_window structure or size x or y is <= 0.
+        Log::logger->log(Log::WARN, "Failed to create wayland egl window (size {}x{}), waiting for valid configure", size.x, size.y);
+        return false;
+    }
+
+    if (eglSurface)
+        eglDestroySurface(g_pEGL->eglDisplay, eglSurface);
+
+    eglSurface = g_pEGL->createPlatformWindowSurfaceEXT(eglWindow);
+    if (eglSurface == EGL_NO_SURFACE)
+        return false;
+
+    // When wayland frame callbacks are used directly, eglSwapInterval should be 0,
+    // otherwise eglSwapBuffers may block under some circumstances.
+    g_pEGL->makeCurrent(eglSurface);
+    eglSwapInterval(g_pEGL->eglDisplay, 0);
+    return true;
 }
 
 void CSessionLockSurface::configure(const Vector2D& size_, uint32_t serial_) {
@@ -69,8 +147,12 @@ void CSessionLockSurface::configure(const Vector2D& size_, uint32_t serial_) {
     logicalSize  = size_;
     appliedScale = fractionalScale;
 
-    if (!SAMESERIAL)
-        lockSurface->sendAckConfigure(serial);
+    if (!SAMESERIAL) {
+        if (layerSurface)
+            layerSurface->sendAckConfigure(serial);
+        else
+            lockSurface->sendAckConfigure(serial);
+    }
 
     if (size_.x <= 0 || size_.y <= 0) {
         Log::logger->log(Log::WARN, "output {} configure with zero size, waiting for valid configure", m_outputID);
@@ -91,37 +173,16 @@ void CSessionLockSurface::configure(const Vector2D& size_, uint32_t serial_) {
 
     surface->sendDamageBuffer(0, 0, 0xFFFF, 0xFFFF);
 
-    if (eglWindow && eglSurface) {
-        Log::logger->log(Log::INFO, "Resizing existing eglWindow");
-        wl_egl_window_resize(eglWindow, size.x, size.y, 0, 0);
-    } else {
-        if (eglWindow)
-            wl_egl_window_destroy(eglWindow);
-
-        eglWindow = wl_egl_window_create((wl_surface*)surface->resource(), size.x, size.y);
-        if (!eglWindow) {
-            // Only fails when unable to allocate the wl_egl_window structure or size x or y is <= 0.
-            Log::logger->log(Log::WARN, "Failed to create wayland egl window (size {}x{}), waiting for valid configure", size.x, size.y);
-            readyForFrame = false;
-            return;
-        }
-
-        if (eglSurface)
-            eglDestroySurface(g_pEGL->eglDisplay, eglSurface);
-
-        eglSurface = g_pEGL->createPlatformWindowSurfaceEXT(eglWindow);
-        if (eglSurface == EGL_NO_SURFACE) {
-            readyForFrame = false;
-            return;
-        }
-
-        // When wayland frame callbacks are used directly, eglSwapInterval should be 0,
-        // otherwise eglSwapBuffers may block under some circumstances.
-        g_pEGL->makeCurrent(eglSurface);
-        eglSwapInterval(g_pEGL->eglDisplay, 0);
+    if (!resizeEglSurface()) {
+        readyForFrame = false;
+        return;
     }
 
-    if (readyForFrame && !(SAMESIZE && SAMESCALE)) {
+    // The prepared frame and the widgets have the wrong size
+    if (m_prepared && !(SAMESIZE && SAMESCALE))
+        m_prepared = false;
+
+    if ((readyForFrame || lockSurface) && !(SAMESIZE && SAMESCALE)) {
         Log::logger->log(Log::INFO, "output {} changed, reloading widgets!", POUTPUT->stringPort);
         g_pRenderer->reconfigureWidgetsFor(POUTPUT->m_ID);
     }
@@ -142,8 +203,14 @@ void CSessionLockSurface::render() {
     }
 
     g_pAnimationManager->tick();
-    const auto FEEDBACK = g_pRenderer->renderLock(*this);
-    frameCallback       = makeShared<CCWlCallback>(surface->sendFrame());
+    CRenderer::SRenderFeedback feedback = {.needsFrame = true};
+    if (m_prepared) {
+        m_prepared = false;
+        g_pEGL->makeCurrent(eglSurface);
+    } else
+        feedback = g_pRenderer->renderLock(*this);
+
+    frameCallback = makeShared<CCWlCallback>(surface->sendFrame());
     frameCallback->setDone([this](CCWlCallback* r, uint32_t frameTime) {
         if (g_pHyprlock->isTerminating())
             return;
@@ -166,13 +233,13 @@ void CSessionLockSurface::render() {
         return;
     }
 
-    needsFrame = FEEDBACK.needsFrame || g_pAnimationManager->shouldTickForNext();
+    needsFrame = feedback.needsFrame || g_pAnimationManager->shouldTickForNext();
 }
 
 void CSessionLockSurface::onCallback() {
     frameCallback.reset();
 
-    if (needsFrame && !g_pHyprlock->isTerminating() && g_pEGL) {
+    if (needsFrame && !m_hold && !g_pHyprlock->isTerminating() && g_pEGL) {
         needsFrame = false;
         render();
     }
@@ -180,4 +247,16 @@ void CSessionLockSurface::onCallback() {
 
 SP<CCWlSurface> CSessionLockSurface::getWlSurface() {
     return surface;
+}
+
+void CSessionLockSurface::hold() {
+    m_hold = true;
+}
+
+bool CSessionLockSurface::hasPendingFrame() const {
+    return !!frameCallback;
+}
+
+uint32_t CSessionLockSurface::frames() const {
+    return m_frames;
 }

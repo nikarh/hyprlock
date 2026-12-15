@@ -34,6 +34,7 @@ class CFingerprint : public IAuthImplementation {
         int                            claimRetries = 0;
         bool                           sleeping     = false;
         bool                           verifying    = false;
+        unsigned                       request      = 0;
     } m_sDBUSState;
 
     std::string m_sFingerprintReady;
@@ -44,6 +45,7 @@ class CFingerprint : public IAuthImplementation {
 
     void        handleVerifyStatus(const std::string& result, const bool done);
 
+    void        restart();
     void        requestDevice();
     void        createDeviceProxy(const sdbus::ObjectPath& path);
     void        claimDevice();

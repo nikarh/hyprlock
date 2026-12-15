@@ -99,8 +99,8 @@ void CFingerprint::init() {
             return;
         Log::logger->log(Log::INFO, "fprint: PrepareForSleep (start: {})", start);
         m_sDBUSState.sleeping = start;
-        if (!m_sDBUSState.sleeping && !m_sDBUSState.verifying)
-            startVerify();
+        if (!m_sDBUSState.sleeping)
+            restart();
     });
 }
 
@@ -131,12 +131,40 @@ void CFingerprint::terminate() {
         releaseDevice();
 }
 
+// After sleep: the reader may have been reset and fprintd restarted, then it doesn't know about our claim any more.
+void CFingerprint::restart() {
+    m_sDBUSState.verifying    = true;
+    m_sDBUSState.abort        = false;
+    m_sDBUSState.done         = false;
+    m_sDBUSState.retries      = 0;
+    m_sDBUSState.claimRetries = 0;
+
+    if (!m_sDBUSState.device) {
+        requestDevice();
+        return;
+    }
+
+    // Fails if fprintd was restarted. If it wasn't, the reader can't be claimed again without it.
+    m_sDBUSState.device->callMethodAsync("Release").onInterface(DEVICE).uponReplyInvoke([this](std::optional<sdbus::Error> e) {
+        if (e)
+            Log::logger->log(Log::INFO, "fprint: nothing to release after sleep, {}", e->what());
+        if (!g_pHyprlock->isFadingOutOrTerminating())
+            requestDevice();
+    });
+}
+
 // Async, because this usually has to start fprintd, which takes about half a second to find the reader.
 void CFingerprint::requestDevice() {
+    // Only the latest request counts, one from before sleep may still be pending
+    const auto REQUEST = ++m_sDBUSState.request;
+
     if (!m_sDBUSState.manager)
         m_sDBUSState.manager = sdbus::createProxy(*g_dbus->m_connection, FPRINT, sdbus::ObjectPath{"/net/reactivated/Fprint/Manager"});
 
-    m_sDBUSState.manager->callMethodAsync("GetDefaultDevice").onInterface(MANAGER).uponReplyInvoke([this](std::optional<sdbus::Error> e, sdbus::ObjectPath path) {
+    m_sDBUSState.manager->callMethodAsync("GetDefaultDevice").onInterface(MANAGER).uponReplyInvoke([this, REQUEST](std::optional<sdbus::Error> e, sdbus::ObjectPath path) {
+        if (REQUEST != m_sDBUSState.request)
+            return;
+
         if (e) {
             Log::logger->log(Log::WARN, "fprint: couldn't connect to Fprint service ({})", e->what());
             return;

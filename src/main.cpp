@@ -4,6 +4,10 @@
 #include "helpers/Log.hpp"
 #include "core/AnimationManager.hpp"
 
+#include <print>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <string_view>
 
 #include <hyprutils/cli/ArgumentParser.hpp>
@@ -17,6 +21,13 @@ static void printVersion() {
 }
 
 int main(int argc, char** argv, char** envp) {
+#ifdef __linux__
+    // Passwords are typed here: no core dumps, which the user's other processes could cause and read, and no ptrace or
+    // /proc/<pid>/mem for them. Programs that hyprlock starts are not affected.
+    if (prctl(PR_SET_DUMPABLE, 0) != 0)
+        std::println(stderr, "Can't turn off core dumps, other processes may be able to read the password");
+#endif
+
     std::vector<const char*>        args(argv, argv + argc);
 
     Hyprutils::CLI::CArgumentParser argParser(args);

@@ -45,6 +45,8 @@ It has no fingerprint login, no X11 sessions and no field for a user name that i
 
 - **Typed passwords are wiped from memory** once they are checked, deleted or cleared. Before, copies stayed behind
   until something else happened to overwrite them.
+- **Other programs can't read its memory**, not even through a core dump of a crash they caused. The downside: there is
+  no core dump to debug a crash with. To get one, remove the `PR_SET_DUMPABLE` call in `src/main.cpp`.
 
 ### Syncing with upstream
 

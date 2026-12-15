@@ -116,7 +116,8 @@ void CBackground::updatePrimaryAsset() {
     if (!asset)
         return;
 
-    const bool NEEDFB = (isScreenshot || blurPasses > 0 || asset->m_vSize != viewport || transform != HYPRUTILS_TRANSFORM_NORMAL) && (!blurredFB->isAllocated() || firstRender);
+    // Scaling alone doesn't need one, it is slow to allocate
+    const bool NEEDFB = (isScreenshot || blurPasses > 0 || transform != HYPRUTILS_TRANSFORM_NORMAL) && (!blurredFB->isAllocated() || firstRender);
     if (NEEDFB)
         renderToFB(*asset, *blurredFB, blurPasses);
 }
@@ -243,8 +244,12 @@ bool CBackground::draw(const SRenderData& data) {
     const auto& TEX    = getPrimaryAssetTex();
     const auto  TEXBOX = getScaledBoxForTextureSize(TEX.m_vSize, viewport);
     if (data.opacity < 1.0 && scAsset) {
-        const auto& SCTEX = getScAssetTex();
-        g_pRenderer->renderTextureMix(TEXBOX, SCTEX, TEX, 1.0, data.opacity, 0);
+        // A mix of both. They can have different sizes, so it can't be one draw
+        g_pRenderer->renderTexture(CBox{{}, viewport}, getScAssetTex(), 1, 0);
+        glBlendColor(0.F, 0.F, 0.F, data.opacity);
+        glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+        g_pRenderer->renderTexture(TEXBOX, TEX, 1, 0);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     } else if (crossFadeProgress->isBeingAnimated()) {
         const auto& PENDINGTEX = getPendingAssetTex();
         g_pRenderer->renderTextureMix(TEXBOX, TEX, PENDINGTEX, 1.0, crossFadeProgress->value(), 0);

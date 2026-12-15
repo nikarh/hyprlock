@@ -62,8 +62,8 @@ class CAsyncResourceManager {
     // Returns whether or not the id was already requested.
     // Makes sure the widgets onAssetCallback function gets called.
     bool request(ResourceID id, const AWP<IWidget>& widget);
-    // Adds a new resource to m_resources and passes it to m_gatherer.
-    void enqueue(ResourceID resourceID, const ASP<Hyprgraphics::IAsyncResource>& resource, const AWP<IWidget>& widget);
+    // Adds a new resource to m_resources and passes it to the gatherer.
+    void enqueue(Hyprgraphics::CAsyncResourceGatherer& gatherer, ResourceID resourceID, const ASP<Hyprgraphics::IAsyncResource>& resource, const AWP<IWidget>& widget);
     // Callback for finished resources.
     // Copies the resources cairo surface to a GL_TEXTURE_2D and sets it in the asset map.
     // Removes the entry in m_resources.
@@ -85,7 +85,9 @@ class CAsyncResourceManager {
     std::mutex                                                                                              m_resourcesMutex;
     std::unordered_map<ResourceID, std::pair<ASP<Hyprgraphics::IAsyncResource>, std::vector<AWP<IWidget>>>> m_resources;
 
-    Hyprgraphics::CAsyncResourceGatherer                                                                    m_gatherer;
+    // A gatherer is a single thread. Text doesn't wait for images, which take much longer.
+    Hyprgraphics::CAsyncResourceGatherer m_textGatherer;
+    Hyprgraphics::CAsyncResourceGatherer m_imageGatherer;
 };
 
 inline UP<CAsyncResourceManager> g_asyncResourceManager;

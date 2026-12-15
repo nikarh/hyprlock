@@ -78,6 +78,15 @@ bool CShape::draw(const SRenderData& data) {
         return data.opacity < 1.0;
     }
 
+    // Nothing to compose. A framebuffer of the size of the output is slow to allocate, and to draw on every frame
+    if (border <= 0 && angle == 0) {
+        CHyprColor col = color;
+        col.a *= data.opacity;
+        g_pRenderer->renderRect(CBox{pos, size}, col, roundingForBox(shapeBox, rounding));
+
+        return data.opacity < 1.0;
+    }
+
     if (!shapeFB.isAllocated()) {
         const int ROUND       = roundingForBox(shapeBox, rounding);
         const int BORDERROUND = roundingForBorderBox(borderBox, rounding, border);

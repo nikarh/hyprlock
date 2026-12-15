@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <sys/eventfd.h>
 #include <sys/poll.h>
 
@@ -53,7 +54,7 @@ ResourceID CAsyncResourceManager::requestText(const CTextResource::STextResource
     CAtomicSharedPointer<IAsyncResource> resourceGeneric{resource};
 
     Log::logger->log(Log::TRACE, "Requesting text resource \"{}\" (resourceID: {})", params.text, RESOURCEID);
-    enqueue(RESOURCEID, resourceGeneric, widget);
+    enqueue(m_textGatherer, RESOURCEID, resourceGeneric, widget);
     return RESOURCEID;
 }
 
@@ -68,7 +69,7 @@ ResourceID CAsyncResourceManager::requestTextCmd(const CTextResource::STextResou
     CAtomicSharedPointer<IAsyncResource> resourceGeneric{resource};
 
     Log::logger->log(Log::TRACE, "Requesting text cmd resource \"{}\" revision {} (resourceID: {})", params.text, revision, RESOURCEID);
-    enqueue(RESOURCEID, resourceGeneric, widget);
+    enqueue(m_textGatherer, RESOURCEID, resourceGeneric, widget);
     return RESOURCEID;
 }
 
@@ -83,7 +84,7 @@ ResourceID CAsyncResourceManager::requestImage(const std::string& path, size_t r
     CAtomicSharedPointer<IAsyncResource> resourceGeneric{resource};
 
     Log::logger->log(Log::TRACE, "Requesting image resource {} revision {} (resourceID: {})", path, revision, RESOURCEID);
-    enqueue(RESOURCEID, resourceGeneric, widget);
+    enqueue(m_imageGatherer, RESOURCEID, resourceGeneric, widget);
     return RESOURCEID;
 }
 
@@ -95,7 +96,9 @@ ASP<CTexture> CAsyncResourceManager::getAssetByID(size_t id) {
 }
 
 void CAsyncResourceManager::enqueueStaticAssets() {
-    const auto CWIDGETS = g_pConfigManager->getWidgetConfigs();
+    const auto            CWIDGETS = g_pConfigManager->getWidgetConfigs();
+
+    std::set<std::string> fonts;
 
     for (auto& c : CWIDGETS) {
         if (c.type == "background" || c.type == "image") {
@@ -105,7 +108,14 @@ void CAsyncResourceManager::enqueueStaticAssets() {
                 continue;
 
             requestImage(path, 0, nullptr);
-        }
+        } else if (c.type == "label" || c.type == "input-field")
+            fonts.emplace(std::any_cast<Hyprlang::STRING>(c.values.at("font_family")));
+    }
+
+    // The first text with a font has to find and load it. The widgets, and so their text, are only known once the outputs are.
+    for (const auto& font : fonts) {
+        auto resource = makeAtomicShared<CTextResource>(CTextResource::STextResourceData{.text = "0", .font = font});
+        m_textGatherer.enqueue(CAtomicSharedPointer<IAsyncResource>{resource});
     }
 }
 
@@ -257,9 +267,7 @@ bool CAsyncResourceManager::request(ResourceID id, const AWP<IWidget>& widget) {
     return true;
 }
 
-void CAsyncResourceManager::enqueue(ResourceID resourceID, const ASP<IAsyncResource>& resource, const AWP<IWidget>& widget) {
-    m_gatherer.enqueue(resource);
-
+void CAsyncResourceManager::enqueue(CAsyncResourceGatherer& gatherer, ResourceID resourceID, const ASP<IAsyncResource>& resource, const AWP<IWidget>& widget) {
     m_resourcesMutex.lock();
     if (m_resources.contains(resourceID))
         Log::logger->log(Log::ERR, "Resource already enqueued! This is a bug.");
@@ -279,6 +287,9 @@ void CAsyncResourceManager::enqueue(ResourceID resourceID, const ASP<IAsyncResou
             },
             (void*)resourceID);
     });
+
+    // Last, it may finish right away
+    gatherer.enqueue(resource);
 }
 
 void CAsyncResourceManager::onResourceFinished(ResourceID id) {

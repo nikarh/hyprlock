@@ -11,8 +11,9 @@ login screen. `main` is upstream's `main` with my commits on top.
 - **No black flash when locking.** sway blanks the screen as soon as it is asked to lock, and hyprlock needed about
   130 ms more for its first frame. Now that frame is ready before the lock is requested.
 - **Fades from the desktop and back.** The background was drawn at full opacity during `fadeIn` and `fadeOut`.
-- **Locks faster.** It no longer waits 100 ms for resources that are already loaded, and loads the text together with
-  the images.
+- **Locks faster.** It no longer waits 100 ms for resources that are already loaded, loads the text together with the
+  images, and starts with the images before EGL. Plain shapes and scaled backgrounds are drawn without framebuffers of
+  the size of the screen, which took longer to allocate than everything else on a laptop with a slow CPU on battery.
 - **The fingerprint reader doesn't freeze it.** Starting fprintd blocked the lock screen for about 400 ms, stopping a
   scan blocked it until the finger was lifted, also after a match.
 - **"Reading fingerprint" goes away** when the finger is lifted without a result.

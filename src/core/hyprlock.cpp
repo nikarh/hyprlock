@@ -69,8 +69,6 @@ CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, con
     m_sWaylandState.display = wl_display_connect(wlDisplay.empty() ? nullptr : std::string{wlDisplay}.c_str());
     RASSERT(m_sWaylandState.display, "Couldn't connect to a wayland compositor");
 
-    g_pEGL = makeUnique<CEGL>(m_sWaylandState.display);
-
     if (graceSeconds > 0)
         m_tGraceEnds = std::chrono::system_clock::now() + std::chrono::seconds(graceSeconds);
     else
@@ -284,6 +282,12 @@ void CHyprlock::removeDmabufListener() {
 }
 
 void CHyprlock::run() {
+    // Images are decoded while EGL starts, both are slow
+    g_asyncResourceManager = makeUnique<CAsyncResourceManager>();
+    g_asyncResourceManager->enqueueStaticAssets();
+
+    g_pEGL = makeUnique<CEGL>(m_sWaylandState.display);
+
     m_sWaylandState.registry = makeShared<CCWlRegistry>((wl_proxy*)wl_display_get_registry(m_sWaylandState.display));
     m_sWaylandState.registry->setGlobal([this](CCWlRegistry* r, uint32_t name, const char* interface, uint32_t version) {
         const std::string IFACE = interface;
@@ -380,12 +384,10 @@ void CHyprlock::run() {
     // Gather monitor information and dmabuf feedback, if needed.
     wl_display_roundtrip(m_sWaylandState.display);
 
-    g_pRenderer            = makeUnique<CRenderer>();
-    g_asyncResourceManager = makeUnique<CAsyncResourceManager>();
+    g_pRenderer = makeUnique<CRenderer>();
 
     Log::logger->log(Log::INFO, "Running on {}", m_sCurrentDesktop);
 
-    g_asyncResourceManager->enqueueStaticAssets();
     if (m_screencopyRequired)
         g_asyncResourceManager->enqueueScreencopyFrames();
     else

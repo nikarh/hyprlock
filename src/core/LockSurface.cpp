@@ -1,6 +1,7 @@
 #include "LockSurface.hpp"
 #include "hyprlock.hpp"
 #include "Egl.hpp"
+#include "PrelockSurface.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../core/AnimationManager.hpp"
 #include "../helpers/Log.hpp"
@@ -18,7 +19,7 @@ CSessionLockSurface::~CSessionLockSurface() {
         wl_egl_window_destroy(eglWindow);
 }
 
-CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput, eRole role) :
+CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput) :
     m_outputRef(pOutput), m_outputID(pOutput->m_ID), surface(makeShared<CCWlSurface>(g_pHyprlock->getCompositor()->sendCreateSurface())) {
     RASSERT(surface, "Couldn't create wl_surface");
 
@@ -51,31 +52,6 @@ CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput, eRole role)
     if (!PVIEWPORTER)
         Log::logger->log(Log::INFO, "No viewporter support! Oops, won't be able to scale!");
 
-    if (role == ROLE_PRERENDER) {
-        layerSurface = makeShared<CCZwlrLayerSurfaceV1>(
-            g_pHyprlock->getLayerShell()->sendGetLayerSurface(surface->resource(), pOutput->m_wlOutput->resource(), ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "hyprlock"));
-        RASSERT(layerSurface, "Couldn't create zwlr_layer_surface_v1");
-
-        layerSurface->setConfigure([this](CCZwlrLayerSurfaceV1* r, uint32_t serial, uint32_t width, uint32_t height) { configure({(double)width, (double)height}, serial); });
-        layerSurface->setClosed([this](CCZwlrLayerSurfaceV1* r) {
-            readyForFrame = false;
-            m_hold        = true;
-            frameCallback.reset();
-        });
-
-        layerSurface->sendSetSize(0, 0);
-        layerSurface->sendSetAnchor((zwlrLayerSurfaceV1Anchor)(ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                                                               ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT));
-        layerSurface->sendSetExclusiveZone(-1);
-
-        // Input goes to whatever is below until the session is locked
-        const auto REGION = makeShared<CCWlRegion>(g_pHyprlock->getCompositor()->sendCreateRegion());
-        surface->sendSetInputRegion(REGION.get());
-
-        surface->sendCommit();
-        return;
-    }
-
     if (g_pHyprlock->getSessionLock())
         assignLockRole();
 }
@@ -89,18 +65,33 @@ void CSessionLockSurface::assignLockRole() {
     lockSurface->setConfigure([this](CCExtSessionLockSurfaceV1* r, uint32_t serial, uint32_t width, uint32_t height) { configure({(double)width, (double)height}, serial); });
 }
 
-void CSessionLockSurface::prepare(const CSessionLockSurface& prerendered) {
-    fractionalScale = prerendered.fractionalScale;
-    appliedScale    = fractionalScale;
-    logicalSize     = prerendered.logicalSize;
-    size            = prerendered.size;
+void CSessionLockSurface::prepare(const CPrelockSurface& prelock) {
+    if (!m_prepared) {
+        if (fractional)
+            fractionalScale = prelock.fractionalScale;
+        appliedScale = fractionalScale;
+        logicalSize  = prelock.logicalSize;
+        updateSize();
 
-    if (!resizeEglSurface())
-        return;
+        if (!resizeEglSurface())
+            return;
+    }
 
     g_pRenderer->renderLock(*this);
     glFlush();
     m_prepared = true;
+}
+
+void CSessionLockSurface::updateSize() {
+    if (fractional) {
+        size = (logicalSize * fractionalScale).floor();
+        viewport->sendSetDestination(logicalSize.x, logicalSize.y);
+        surface->sendSetBufferScale(1);
+    } else {
+        const auto POUTPUT = m_outputRef.lock();
+        size               = logicalSize * POUTPUT->scale;
+        surface->sendSetBufferScale(POUTPUT->scale);
+    }
 }
 
 bool CSessionLockSurface::resizeEglSurface() {
@@ -147,12 +138,8 @@ void CSessionLockSurface::configure(const Vector2D& size_, uint32_t serial_) {
     logicalSize  = size_;
     appliedScale = fractionalScale;
 
-    if (!SAMESERIAL) {
-        if (layerSurface)
-            layerSurface->sendAckConfigure(serial);
-        else
-            lockSurface->sendAckConfigure(serial);
-    }
+    if (!SAMESERIAL)
+        lockSurface->sendAckConfigure(serial);
 
     if (size_.x <= 0 || size_.y <= 0) {
         Log::logger->log(Log::WARN, "output {} configure with zero size, waiting for valid configure", m_outputID);
@@ -160,14 +147,7 @@ void CSessionLockSurface::configure(const Vector2D& size_, uint32_t serial_) {
         return;
     }
 
-    if (fractional) {
-        size = (size_ * fractionalScale).floor();
-        viewport->sendSetDestination(logicalSize.x, logicalSize.y);
-        surface->sendSetBufferScale(1);
-    } else {
-        size = size_ * POUTPUT->scale;
-        surface->sendSetBufferScale(POUTPUT->scale);
-    }
+    updateSize();
 
     Log::logger->log(Log::INFO, "Configuring surface for logical {} and pixel {}", logicalSize, size);
 
@@ -239,7 +219,7 @@ void CSessionLockSurface::render() {
 void CSessionLockSurface::onCallback() {
     frameCallback.reset();
 
-    if (needsFrame && !m_hold && !g_pHyprlock->isTerminating() && g_pEGL) {
+    if (needsFrame && !g_pHyprlock->isTerminating() && g_pEGL) {
         needsFrame = false;
         render();
     }
@@ -247,16 +227,4 @@ void CSessionLockSurface::onCallback() {
 
 SP<CCWlSurface> CSessionLockSurface::getWlSurface() {
     return surface;
-}
-
-void CSessionLockSurface::hold() {
-    m_hold = true;
-}
-
-bool CSessionLockSurface::hasPendingFrame() const {
-    return !!frameCallback;
-}
-
-uint32_t CSessionLockSurface::frames() const {
-    return m_frames;
 }

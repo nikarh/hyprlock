@@ -60,8 +60,5 @@ void COutput::createSessionLockSurface() {
 }
 
 Vector2D COutput::getViewport() const {
-    if (m_sessionLockSurface)
-        return m_sessionLockSurface->size;
-
-    return (m_prerenderSurface) ? m_prerenderSurface->size : size;
+    return (m_sessionLockSurface) ? m_sessionLockSurface->size : size;
 }

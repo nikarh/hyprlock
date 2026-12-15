@@ -166,7 +166,7 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
         wl_display_flush(display);
         if (wl_display_prepare_read(display) == 0) {
             // Finished resources only add a timer, which doesn't wake this up
-            if (poll(pollfds, fdcount, /* 5ms timeout */ 5) < 0) {
+            if (poll(pollfds, fdcount, /* 1ms timeout */ 1) < 0) {
                 RASSERT(errno == EINTR, "[core] Polling fds failed with {}", errno);
                 wl_display_cancel_read(display);
                 continue;
@@ -190,11 +190,6 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
 
     Log::logger->log(Log::INFO, "Resources gathered after {} milliseconds",
                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now() - STARTGATHERTP).count());
-}
-
-bool CAsyncResourceManager::idle() {
-    std::lock_guard<std::mutex> lg(m_resourcesMutex);
-    return m_resources.empty();
 }
 
 bool CAsyncResourceManager::checkIdPresent(ResourceID id) {

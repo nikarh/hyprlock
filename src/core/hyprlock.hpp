@@ -124,7 +124,9 @@ class CHyprlock {
     void        removeDmabufListener();
 
   private:
+    void             createPrelockSurfaces();
     void             prerender();
+    void             waitForFrame();
     // Dispatches wayland events and timers until the condition holds. Returns false on a timeout.
     bool             dispatchUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout);
 

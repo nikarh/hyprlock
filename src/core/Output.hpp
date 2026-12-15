@@ -3,6 +3,7 @@
 #include "../defines.hpp"
 #include "wayland.hpp"
 #include "LockSurface.hpp"
+#include "PrelockSurface.hpp"
 
 class COutput {
   public:
@@ -22,7 +23,7 @@ class COutput {
     std::string             stringDesc = "";
 
     UP<CSessionLockSurface> m_sessionLockSurface;
-    UP<CSessionLockSurface> m_prerenderSurface;
+    UP<CPrelockSurface>     m_prelockSurface;
 
     SP<CCWlOutput>          m_wlOutput = nullptr;
 

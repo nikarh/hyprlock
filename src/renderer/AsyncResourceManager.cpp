@@ -191,6 +191,11 @@ void CAsyncResourceManager::gatherInitialResources(wl_display* display) {
                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now() - STARTGATHERTP).count());
 }
 
+bool CAsyncResourceManager::idle() {
+    std::lock_guard<std::mutex> lg(m_resourcesMutex);
+    return m_resources.empty();
+}
+
 bool CAsyncResourceManager::checkIdPresent(ResourceID id) {
     return m_assets.contains(id);
 }

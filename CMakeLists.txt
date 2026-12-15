@@ -152,6 +152,8 @@ protocolwayland()
 
 protocolnew("protocols" "wlr-screencopy-unstable-v1" true)
 protocolnew("protocols" "hyprland-surface-v1" true)
+protocolnew("protocols" "wlr-layer-shell-unstable-v1" true)
+protocolnew("stable/xdg-shell" "xdg-shell" false)
 protocolnew("staging/ext-session-lock" "ext-session-lock-v1" false)
 protocolnew("stable/linux-dmabuf" "linux-dmabuf-v1" false)
 protocolnew("staging/fractional-scale" "fractional-scale-v1" false)

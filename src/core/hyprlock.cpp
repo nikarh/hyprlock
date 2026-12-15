@@ -325,6 +325,9 @@ void CHyprlock::run() {
         } else if (IFACE == zwlr_screencopy_manager_v1_interface.name)
             m_sWaylandState.screencopy =
                 makeShared<CCZwlrScreencopyManagerV1>((wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &zwlr_screencopy_manager_v1_interface, 3));
+        else if (IFACE == zwlr_layer_shell_v1_interface.name)
+            m_sWaylandState.layerShell = makeShared<CCZwlrLayerShellV1>(
+                (wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &zwlr_layer_shell_v1_interface, std::min(version, 4U)));
         else if (IFACE == wl_shm_interface.name)
             m_sWaylandState.shm = makeShared<CCWlShm>((wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &wl_shm_interface, 1));
         else
@@ -391,16 +394,22 @@ void CHyprlock::run() {
         // Bypass with --immediate-render (can cause the background first rendering a solid color and missing or inaccurate screencopy frames)
         g_asyncResourceManager->gatherInitialResources(m_sWaylandState.display);
 
+    // Widgets read the auth state when they are rendered. It is started once the session is locked.
+    g_pAuth = makeUnique<CAuth>();
+
+    prerender();
+
     // Failed to lock the session
     if (!acquireSessionLock()) {
         m_sLoopState.timerEvent = true;
         m_sLoopState.timerCV.notify_all();
-        if (g_pAuth)
-            g_pAuth->terminate();
+        for (auto& o : m_vOutputs) {
+            o->m_prerenderSurface.reset();
+            o->m_sessionLockSurface.reset();
+        }
         exit(1);
     }
 
-    g_pAuth = makeUnique<CAuth>();
     g_pAuth->start();
 
     registerSignalAction(SIGUSR1, handleUnlockSignal, SA_RESTART);
@@ -782,6 +791,85 @@ void CHyprlock::onHover(const Vector2D& pos) {
         m_focusedOutput->m_sessionLockSurface->render();
 }
 
+bool CHyprlock::dispatchUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout) {
+    const auto DEADLINE = std::chrono::steady_clock::now() + timeout;
+
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= DEADLINE)
+            return false;
+
+        wl_display_flush(m_sWaylandState.display);
+
+        if (wl_display_prepare_read(m_sWaylandState.display) == 0) {
+            pollfd pfd = {.fd = wl_display_get_fd(m_sWaylandState.display), .events = POLLIN};
+            // Short timeout, finished resources are only noticed through timers
+            if (poll(&pfd, 1, 2) > 0)
+                wl_display_read_events(m_sWaylandState.display);
+            else
+                wl_display_cancel_read(m_sWaylandState.display);
+        }
+
+        if (wl_display_dispatch_pending(m_sWaylandState.display) < 0)
+            return false;
+
+        processTimers();
+    }
+
+    return true;
+}
+
+// Compositors may blank the outputs as soon as they get the lock request (sway does) until the first lock surface
+// frame. That frame is slow: widgets get created, textures uploaded. So render it before locking, to an overlay.
+// With the fade at 0 it shows the captured desktop, so nothing changes on the screen.
+void CHyprlock::prerender() {
+    if (m_bImmediateRender || !m_screencopyRequired || m_sWaylandState.hyprlandSurface || !m_sWaylandState.layerShell)
+        return;
+
+    for (auto& o : m_vOutputs) {
+        if (o->done)
+            o->m_prerenderSurface = makeUnique<CSessionLockSurface>(o, CSessionLockSurface::ROLE_PRERENDER);
+    }
+
+    const auto ALL = [this](const std::function<bool(const CSessionLockSurface&)>& pred) {
+        return std::ranges::all_of(m_vOutputs, [&pred](const auto& o) { return !o->m_prerenderSurface || pred(*o->m_prerenderSurface); });
+    };
+
+    // An output that is off never sends frame callbacks. Locking must not depend on any of this.
+    if (!dispatchUntil([&] { return ALL([](const auto& s) { return s.frames() > 0; }) && g_asyncResourceManager->idle(); }, std::chrono::milliseconds(250))) {
+        Log::logger->log(Log::WARN, "Prerendering timed out, the screen may blank for a moment");
+        return;
+    }
+
+    // Now everything is loaded, render the first frame of the lock surfaces. Only presenting it is left for later.
+    for (auto& o : m_vOutputs) {
+        if (!o->m_prerenderSurface)
+            continue;
+
+        o->createSessionLockSurface();
+        o->m_sessionLockSurface->prepare(*o->m_prerenderSurface);
+    }
+
+    // Frame callbacks come right after the compositor has rendered a frame, so locking right
+    // after one leaves the whole refresh interval to present the lock surface before the compositor renders again.
+    std::vector<uint32_t> frames;
+    for (auto& o : m_vOutputs) {
+        frames.emplace_back(o->m_prerenderSurface ? o->m_prerenderSurface->frames() : 0);
+    }
+
+    dispatchUntil(
+        [&] {
+            for (size_t i = 0; i < std::min(frames.size(), m_vOutputs.size()); ++i) {
+                if (m_vOutputs[i]->m_prerenderSurface && m_vOutputs[i]->m_prerenderSurface->frames() > frames[i] + 1)
+                    m_vOutputs[i]->m_prerenderSurface->hold();
+            }
+
+            return ALL([](const auto& s) { return !s.hasPendingFrame(); });
+        },
+        std::chrono::milliseconds(100));
+
+    Log::logger->log(Log::INFO, "Prerendered the lock screen");
+}
+
 bool CHyprlock::acquireSessionLock() {
     Log::logger->log(Log::INFO, "Locking session");
     m_sLockState.lock = makeShared<CCExtSessionLockV1>(m_sWaylandState.sessionLock->sendLock());
@@ -808,7 +896,17 @@ bool CHyprlock::acquireSessionLock() {
         if (!o->done)
             continue;
 
-        o->createSessionLockSurface();
+        if (o->m_sessionLockSurface)
+            o->m_sessionLockSurface->assignLockRole();
+        else
+            o->createSessionLockSurface();
+    }
+
+    // Get configured and render right away, then the overlays are covered
+    wl_display_roundtrip(m_sWaylandState.display);
+
+    for (auto& o : m_vOutputs) {
+        o->m_prerenderSurface.reset();
     }
 
     return true;
@@ -961,6 +1059,10 @@ void CHyprlock::enqueueForceUpdateTimers() {
 
 SP<CCZwlrScreencopyManagerV1> CHyprlock::getScreencopy() {
     return m_sWaylandState.screencopy;
+}
+
+SP<CCZwlrLayerShellV1> CHyprlock::getLayerShell() {
+    return m_sWaylandState.layerShell;
 }
 
 SP<CCWlShm> CHyprlock::getShm() {

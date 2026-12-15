@@ -125,20 +125,38 @@ bool CFingerprint::checkWaiting() {
 }
 
 void CFingerprint::terminate() {
+    m_sDBUSState.manager.reset();
+
     if (!m_sDBUSState.abort)
         releaseDevice();
 }
 
-bool CFingerprint::createDeviceProxy() {
-    auto              proxy = sdbus::createProxy(*g_dbus->m_connection, FPRINT, sdbus::ObjectPath{"/net/reactivated/Fprint/Manager"});
+// Async, because this usually has to start fprintd, which takes about half a second to find the reader.
+void CFingerprint::requestDevice() {
+    if (!m_sDBUSState.manager)
+        m_sDBUSState.manager = sdbus::createProxy(*g_dbus->m_connection, FPRINT, sdbus::ObjectPath{"/net/reactivated/Fprint/Manager"});
 
-    sdbus::ObjectPath path;
-    try {
-        proxy->callMethod("GetDefaultDevice").onInterface(MANAGER).storeResultsTo(path);
-    } catch (sdbus::Error& e) {
-        Log::logger->log(Log::WARN, "fprint: couldn't connect to Fprint service ({})", e.what());
-        return false;
-    }
+    m_sDBUSState.manager->callMethodAsync("GetDefaultDevice").onInterface(MANAGER).uponReplyInvoke([this](std::optional<sdbus::Error> e, sdbus::ObjectPath path) {
+        if (e) {
+            Log::logger->log(Log::WARN, "fprint: couldn't connect to Fprint service ({})", e->what());
+            return;
+        }
+
+        if (g_pHyprlock->isFadingOutOrTerminating())
+            return;
+
+        // Went to sleep in the meantime, the wake signal will trigger startVerify().
+        if (m_sDBUSState.sleeping) {
+            m_sDBUSState.verifying = false;
+            return;
+        }
+
+        createDeviceProxy(path);
+        claimDevice();
+    });
+}
+
+void CFingerprint::createDeviceProxy(const sdbus::ObjectPath& path) {
     Log::logger->log(Log::INFO, "fprint: using device path {}", path.c_str());
     m_sDBUSState.device = sdbus::createProxy(*g_dbus->m_connection, FPRINT, path);
 
@@ -168,8 +186,6 @@ bool CFingerprint::createDeviceProxy() {
                 g_pHyprlock->enqueueForceUpdateTimers();
             } catch (std::out_of_range& e) {}
         });
-
-    return true;
 }
 
 void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
@@ -254,10 +270,7 @@ void CFingerprint::claimDevice() {
 void CFingerprint::startVerify(bool isRetry) {
     m_sDBUSState.verifying = true;
     if (!m_sDBUSState.device) {
-        if (!createDeviceProxy())
-            return;
-
-        claimDevice();
+        requestDevice();
         return;
     }
     auto finger = "any"; // Any finger.

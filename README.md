@@ -16,6 +16,10 @@ login screen. `main` is upstream's `main` with my commits on top.
 - **The fingerprint reader doesn't freeze it.** Starting fprintd blocked the lock screen for about 400 ms, stopping a
   scan blocked it until the finger was lifted, also after a match.
 - **"Reading fingerprint" goes away** when the finger is lifted without a result.
+- **The fingerprint reader works after sleep**, also when fprintd was restarted meanwhile. hyprlock didn't claim the
+  reader again, so it had to be restarted too.
+- **`--daemonize`** returns once the session is locked and the desktop is no longer visible, and keeps running in the
+  background. For locking before sleep: `swayidle -w before-sleep 'hyprlock --daemonize'`.
 - **No crash** when the session is already locked.
 
 The first frame needs `wlr-layer-shell` and `wlr-screencopy`. Without them it locks like upstream does.

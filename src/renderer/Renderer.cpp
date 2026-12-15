@@ -609,7 +609,12 @@ void CRenderer::startFadeIn() {
     Log::logger->log(Log::INFO, "Starting fade in");
     *opacity = 1.f;
 
-    opacity->setCallbackOnEnd([this](auto) { opacity->setConfig(g_pConfigManager->m_AnimationTree.getConfig("fadeOut")); }, true);
+    opacity->setCallbackOnEnd(
+        [this](auto) {
+            opacity->setConfig(g_pConfigManager->m_AnimationTree.getConfig("fadeOut"));
+            g_pHyprlock->onFadeInFinished();
+        },
+        true);
 }
 
 void CRenderer::startFadeOut(bool unlock) {

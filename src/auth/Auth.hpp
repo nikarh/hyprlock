@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../helpers/Secret.hpp"
+
 #include <optional>
 #include <vector>
 
@@ -17,7 +19,7 @@ class IAuthImplementation {
 
     virtual eAuthImplementations       getImplType()                         = 0;
     virtual void                       init()                                = 0;
-    virtual void                       handleInput(const std::string& input) = 0;
+    virtual void                       handleInput(const CSecret& input) = 0;
     virtual bool                       checkWaiting()                        = 0;
     virtual std::optional<std::string> getLastFailText()                     = 0;
     virtual std::optional<std::string> getLastPrompt()                       = 0;
@@ -32,7 +34,7 @@ class CAuth {
 
     void                       start();
 
-    void                       submitInput(const std::string& input);
+    void                       submitInput(const CSecret& input);
     bool                       checkWaiting();
 
     const std::string&         getCurrentFailText();

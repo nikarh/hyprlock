@@ -180,9 +180,12 @@ void CFingerprint::createDeviceProxy(const sdbus::ObjectPath& path) {
             try {
                 const auto presentVariant = properties.at("finger-present");
                 bool       isPresent      = presentVariant.get<bool>();
-                if (!isPresent)
+                if (isPresent)
+                    m_sPrompt = m_sFingerprintPresent;
+                else if (m_sPrompt == m_sFingerprintPresent && !g_pHyprlock->isFadingOutOrTerminating())
+                    m_sPrompt = m_sFingerprintReady; // Lifted without a result, the reader waits for the next touch
+                else
                     return;
-                m_sPrompt = m_sFingerprintPresent;
                 g_pHyprlock->enqueueForceUpdateTimers();
             } catch (std::out_of_range& e) {}
         });

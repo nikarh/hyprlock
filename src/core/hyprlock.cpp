@@ -959,6 +959,31 @@ void CHyprlock::onLockLocked() {
     Log::logger->log(Log::INFO, "onLockLocked called");
 
     m_sLockState.locked = true;
+
+    // In case the fade in never finishes, e.g. because the outputs are off
+    if (m_lockedFd >= 0)
+        addTimer(std::chrono::seconds(1), [](ASP<CTimer> self, void* data) { g_pHyprlock->notifyLocked(); }, nullptr);
+}
+
+void CHyprlock::notifyWhenLocked(int fd) {
+    m_lockedFd = fd;
+}
+
+void CHyprlock::onFadeInFinished() {
+    // The last frame of it is yet to be shown
+    if (m_lockedFd >= 0)
+        addTimer(std::chrono::milliseconds(50), [](ASP<CTimer> self, void* data) { g_pHyprlock->notifyLocked(); }, nullptr);
+}
+
+void CHyprlock::notifyLocked() {
+    if (m_lockedFd < 0 || !m_sLockState.locked)
+        return;
+
+    const char LOCKED = 1;
+    if (write(m_lockedFd, &LOCKED, 1) != 1)
+        Log::logger->log(Log::WARN, "Couldn't report that the session is locked");
+    close(m_lockedFd);
+    m_lockedFd = -1;
 }
 
 void CHyprlock::onLockFinished() {

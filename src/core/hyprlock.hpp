@@ -44,6 +44,10 @@ class CHyprlock {
     bool                       isTerminating();
     bool                       isLockAquired();
 
+    // Writes to fd and closes it once the session is locked and the fade in, which starts with the desktop, is over
+    void                       notifyWhenLocked(int fd);
+    void                       onFadeInFinished();
+
     ASP<CTimer>                addTimer(const std::chrono::system_clock::duration& timeout, std::function<void(ASP<CTimer> self, void* data)> cb_, void* data, bool force = false);
     void                       processTimers();
 
@@ -136,6 +140,8 @@ class CHyprlock {
     bool             dispatchUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout);
 
     bool             m_lockAquired        = false;
+    int              m_lockedFd           = -1;
+    void             notifyLocked();
     std::atomic_bool m_fadeOutOrTerminate = false;
     std::atomic_bool m_bTerminate         = false;
     std::atomic_bool m_greeterFinished    = false;

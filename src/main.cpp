@@ -4,7 +4,10 @@
 #include "helpers/Log.hpp"
 #include "core/AnimationManager.hpp"
 
+#include <cerrno>
+#include <fcntl.h>
 #include <print>
+#include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -18,6 +21,32 @@ static void printVersion() {
         std::println("Hyprlock version v{}", HYPRLOCK_VERSION);
     else
         std::println("Hyprlock version v{} (commit {})", HYPRLOCK_VERSION, HYPRLOCK_COMMIT);
+}
+
+// Continues in a child process and returns the fd it has to write to once the session is locked. The parent waits for that
+// and exits, with 1 if the child fails before.
+static int daemonize() {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+
+    const auto PID = fork();
+    if (PID < 0)
+        return -1;
+
+    if (PID == 0) {
+        close(fds[0]);
+        setsid();
+        return fds[1];
+    }
+
+    close(fds[1]);
+    char    locked = 0;
+    ssize_t len    = 0;
+    do {
+        len = read(fds[0], &locked, 1);
+    } while (len < 0 && errno == EINTR);
+    _exit(len == 1 ? 0 : 1);
 }
 
 int main(int argc, char** argv, char** envp) {
@@ -40,6 +69,7 @@ int main(int argc, char** argv, char** envp) {
     ASSERT(argParser.registerIntOption("grace", "g", "Seconds before authentication is required").has_value());
     ASSERT(argParser.registerBoolOption("immediate-render", "", "Draw background immediately (Don't wait for resources)").has_value());
     ASSERT(argParser.registerBoolOption("no-fade-in", "", "Disable the fade-in animation").has_value());
+    ASSERT(argParser.registerBoolOption("daemonize", "", "Return once the session is locked, and keep running in the background").has_value());
     ASSERT(argParser.registerBoolOption("greeter", "", "Log in through greetd, as its greeter, instead of unlocking").has_value());
     ASSERT(argParser.registerStringOption("display", "", "Specify the Wayland display to connect to").has_value());
     ASSERT(argParser.registerIntOption("immediate", "", "[Deprecated] (Use \"--grace 0\" instead)").has_value());
@@ -86,6 +116,16 @@ int main(int argc, char** argv, char** envp) {
         }
     }
 
+    // Before anything starts threads or connects to the compositor
+    int lockedFd = -1;
+    if (argParser.getBool("daemonize").value_or(false) && !greeter) {
+        lockedFd = daemonize();
+        if (lockedFd < 0) {
+            Log::logger->log(Log::CRIT, "Couldn't start in the background");
+            return 1;
+        }
+    }
+
     if (!quiet)
         printVersion();
 
@@ -110,6 +150,7 @@ int main(int argc, char** argv, char** envp) {
 
     try {
         g_pHyprlock = makeUnique<CHyprlock>(argParser.getString("display").value_or(""), immediateRender, graceSeconds, greeter);
+        g_pHyprlock->notifyWhenLocked(lockedFd);
         g_pHyprlock->run();
     } catch (const std::exception& ex) {
         Log::logger->log(Log::CRIT, "Hyprlock threw: {}", ex.what());

@@ -37,8 +37,11 @@ int conv(int num_msg, const struct pam_message** msg, struct pam_response** resp
         return PAM_BUF_ERR;
 
     const auto abortConversation = [&]() {
-        for (int i = 0; i < num_msg; ++i)
+        for (int i = 0; i < num_msg; ++i) {
+            if (pamReply[i].resp)
+                explicit_bzero(pamReply[i].resp, strlen(pamReply[i].resp));
             free(pamReply[i].resp);
+        }
         free(pamReply);
         return PAM_CONV_ERR;
     };
@@ -75,7 +78,8 @@ int conv(int num_msg, const struct pam_message** msg, struct pam_response** resp
                 if (CONVERSATIONSTATE->terminateRequested || g_pHyprlock->isFadingOutOrTerminating())
                     return abortConversation();
 
-                pamReply[i].resp = strdup(CONVERSATIONSTATE->input.c_str());
+                // libpam wipes it
+                pamReply[i].resp = strndup(CONVERSATIONSTATE->input.view().data(), CONVERSATIONSTATE->input.size());
                 initialPrompt    = false;
             } break;
             case PAM_ERROR_MSG: Log::logger->log(Log::ERR, "PAM: {}", msg[i]->msg); break;
@@ -177,6 +181,11 @@ bool CPam::auth() {
     pam_end(handle, ret);
     handle = nullptr;
 
+    {
+        std::lock_guard<std::mutex> lg(m_sConversationState.inputMutex);
+        m_sConversationState.input.clear();
+    }
+
     m_sConversationState.waitingForPamAuth = false;
 
     if (ret != PAM_SUCCESS) {
@@ -202,7 +211,7 @@ void CPam::waitForInput() {
     m_bBlockInput = true;
 }
 
-void CPam::handleInput(const std::string& input) {
+void CPam::handleInput(const CSecret& input) {
     std::unique_lock<std::mutex> lk(m_sConversationState.inputMutex);
 
     if (!m_sConversationState.inputRequested)
@@ -238,7 +247,7 @@ void CPam::terminate() {
 }
 
 void CPam::resetConversation() {
-    m_sConversationState.input             = "";
+    m_sConversationState.input.clear();
     m_sConversationState.waitingForPamAuth = false;
     m_sConversationState.inputRequested    = false;
     m_sConversationState.failTextFromPam   = false;

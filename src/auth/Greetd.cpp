@@ -13,17 +13,24 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-static std::string jsonString(std::string_view in) {
-    std::string out = "\"";
-    for (const unsigned char c : in) {
+// Out is a std::string or a CSecret
+static void appendJsonString(auto& out, std::string_view in) {
+    out.append("\"");
+    for (const char c : in) {
         if (c == '"' || c == '\\')
-            (out += '\\') += c;
-        else if (c < 0x20)
-            out += std::format("\\u{:04x}", c);
+            out.append("\\");
+        if ((unsigned char)c < 0x20)
+            out.append(std::format("\\u{:04x}", c));
         else
-            out += c;
+            out.append(std::string_view{&c, 1});
     }
-    return out + '"';
+    out.append("\"");
+}
+
+static std::string jsonString(std::string_view in) {
+    std::string out;
+    appendJsonString(out, in);
+    return out;
 }
 
 static void appendUtf8(std::string& out, uint32_t cp) {
@@ -251,7 +258,7 @@ void CGreetd::init() {
     });
 }
 
-bool CGreetd::login(std::string input) {
+bool CGreetd::login(CSecret input) {
     if (m_users.empty() || m_sessions.empty())
         return false;
 
@@ -294,8 +301,12 @@ bool CGreetd::login(std::string input) {
         }
 
         inputUsed = true;
-        reply     = request(FD, std::format(R"({{"type":"post_auth_message_response","response":{}}})", jsonString(input)));
-        explicit_bzero(input.data(), input.size());
+
+        CSecret answer{R"({"type":"post_auth_message_response","response":)"};
+        appendJsonString(answer, input.view());
+        answer.append("}");
+        input.clear();
+        reply = request(FD, answer.view());
     }
 
     if (reply && (*reply)["type"] == "success") {
@@ -333,7 +344,7 @@ bool CGreetd::login(std::string input) {
     return ok;
 }
 
-std::optional<CGreetd::Message> CGreetd::request(int fd, const std::string& json) {
+std::optional<CGreetd::Message> CGreetd::request(int fd, std::string_view json) {
     uint32_t len = json.size();
     if (!sendAll(fd, &len, sizeof(len)) || !sendAll(fd, json.data(), len) || !recvAll(fd, &len, sizeof(len)) || len > 1 << 20)
         return std::nullopt;
@@ -345,7 +356,7 @@ std::optional<CGreetd::Message> CGreetd::request(int fd, const std::string& json
     return parseObject(answer);
 }
 
-std::optional<std::string> CGreetd::waitForInput() {
+std::optional<CSecret> CGreetd::waitForInput() {
     std::unique_lock<std::mutex> lk(m_mutex);
     m_inputSubmitted.wait(lk, [this] { return m_input.has_value() || m_terminate; });
     if (m_terminate)
@@ -356,7 +367,7 @@ std::optional<std::string> CGreetd::waitForInput() {
     return input;
 }
 
-void CGreetd::handleInput(const std::string& input) {
+void CGreetd::handleInput(const CSecret& input) {
     std::lock_guard<std::mutex> lg(m_mutex);
     if (m_busy)
         return;

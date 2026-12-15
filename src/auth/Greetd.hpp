@@ -23,7 +23,7 @@ class CGreetd : public IAuthImplementation {
         return AUTH_IMPL_PAM;
     }
     virtual void                       init();
-    virtual void                       handleInput(const std::string& input);
+    virtual void                       handleInput(const CSecret& input);
     virtual bool                       checkWaiting();
     virtual std::optional<std::string> getLastFailText();
     virtual std::optional<std::string> getLastPrompt();
@@ -58,9 +58,9 @@ class CGreetd : public IAuthImplementation {
     void                       loadState();
     void                       saveState(const SUser& user, const SSession& session);
 
-    bool                       login(std::string input);
-    std::optional<std::string> waitForInput();
-    std::optional<Message>     request(int fd, const std::string& json);
+    bool                       login(CSecret input);
+    std::optional<CSecret>     waitForInput();
+    std::optional<Message>     request(int fd, std::string_view json);
     void                       setFailText(const std::string& text);
     void                       setPrompt(const std::string& text);
 
@@ -72,7 +72,7 @@ class CGreetd : public IAuthImplementation {
     std::thread                m_thread;
     std::mutex                 m_mutex;
     std::condition_variable    m_inputSubmitted;
-    std::optional<std::string> m_input;
+    std::optional<CSecret>     m_input;
     std::string                m_failText;
     std::string                m_prompt;
     std::atomic_bool           m_busy          = false;

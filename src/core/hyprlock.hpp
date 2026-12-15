@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../helpers/Secret.hpp"
 #include "../defines.hpp"
 #include "wayland.hpp"
 #include "ext-session-lock-v1.hpp"
@@ -160,7 +161,7 @@ class CHyprlock {
     } m_sLockState;
 
     struct {
-        std::string passBuffer      = "";
+        CSecret passBuffer;
         size_t      failedAttempts  = 0;
         bool        displayFailText = false;
     } m_sPasswordState;

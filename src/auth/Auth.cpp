@@ -31,7 +31,7 @@ void CAuth::start() {
     }
 }
 
-void CAuth::submitInput(const std::string& input) {
+void CAuth::submitInput(const CSecret& input) {
     for (const auto& i : m_vImpls) {
         i->handleInput(input);
     }

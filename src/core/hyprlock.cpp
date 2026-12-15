@@ -597,7 +597,7 @@ void CHyprlock::clearPasswordBuffer() {
     if (m_sPasswordState.passBuffer.empty())
         return;
 
-    m_sPasswordState.passBuffer = "";
+    m_sPasswordState.passBuffer.clear();
 
     renderAllOutputs();
 }
@@ -647,7 +647,7 @@ void CHyprlock::repeatKey(xkb_keysym_t sym) {
     handleKeySym(sym, false);
 
     // This condition is for backspace and delete keys, but should also be ok for other keysyms since our buffer won't be empty anyways
-    if (bool CONTINUE = m_sPasswordState.passBuffer.length() > 0; CONTINUE)
+    if (bool CONTINUE = m_sPasswordState.passBuffer.size() > 0; CONTINUE)
         m_pKeyRepeatTimer = addTimer(std::chrono::milliseconds(m_iKeebRepeatRate), [sym](ASP<CTimer> self, void* data) { g_pHyprlock->repeatKey(sym); }, nullptr);
 
     renderAllOutputs();
@@ -718,7 +718,7 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
     if (SYM == XKB_KEY_Escape || (m_bCtrl && (SYM == XKB_KEY_u || SYM == XKB_KEY_BackSpace || SYM == XKB_KEY_a))) {
         Log::logger->log(Log::INFO, "Clearing password buffer");
 
-        m_sPasswordState.passBuffer = "";
+        m_sPasswordState.passBuffer.clear();
     } else if (SYM == XKB_KEY_Return || SYM == XKB_KEY_KP_Enter) {
         Log::logger->log(Log::INFO, "Authenticating");
 
@@ -731,12 +731,7 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
 
         g_pAuth->submitInput(m_sPasswordState.passBuffer);
     } else if (SYM == XKB_KEY_BackSpace || SYM == XKB_KEY_Delete) {
-        if (m_sPasswordState.passBuffer.length() > 0) {
-            // handle utf-8
-            while ((m_sPasswordState.passBuffer.back() & 0xc0) == 0x80)
-                m_sPasswordState.passBuffer.pop_back();
-            m_sPasswordState.passBuffer = m_sPasswordState.passBuffer.substr(0, m_sPasswordState.passBuffer.length() - 1);
-        }
+        m_sPasswordState.passBuffer.popCodepoint();
     } else if (g_pGreetd && (SYM == XKB_KEY_Up || SYM == XKB_KEY_Down)) {
         g_pGreetd->selectUser(SYM == XKB_KEY_Up ? -1 : 1);
     } else if (g_pGreetd && (SYM == XKB_KEY_Left || SYM == XKB_KEY_Right)) {
@@ -751,7 +746,8 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
                                     xkb_keysym_to_utf8(SYM, buf, sizeof(buf)) /* already includes a nullbyte */;
 
         if (len > 1)
-            m_sPasswordState.passBuffer += std::string{buf, len - 1};
+            m_sPasswordState.passBuffer.append(std::string_view{buf, sc<size_t>(len - 1)});
+        explicit_bzero(buf, sizeof(buf));
     }
 }
 
@@ -1015,12 +1011,12 @@ SP<CCHyprlandSurfaceManagerV1> CHyprlock::getHyprlandSurfaceMgr() {
 }
 
 size_t CHyprlock::getPasswordBufferLen() {
-    return m_sPasswordState.passBuffer.length();
+    return m_sPasswordState.passBuffer.size();
 }
 
 size_t CHyprlock::getPasswordBufferDisplayLen() {
     // Counts utf-8 codepoints in the buffer. A byte is counted if it does not match 0b10xxxxxx.
-    return std::count_if(m_sPasswordState.passBuffer.begin(), m_sPasswordState.passBuffer.end(), [](char c) { return (c & 0xc0) != 0x80; });
+    return std::ranges::count_if(m_sPasswordState.passBuffer.view(), [](char c) { return (c & 0xc0) != 0x80; });
 }
 
 ASP<CTimer> CHyprlock::addTimer(const std::chrono::system_clock::duration& timeout, std::function<void(ASP<CTimer> self, void* data)> cb_, void* data, bool force) {

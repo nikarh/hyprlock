@@ -403,11 +403,9 @@ void CHyprlock::run() {
     if (!acquireSessionLock()) {
         m_sLoopState.timerEvent = true;
         m_sLoopState.timerCV.notify_all();
-        for (auto& o : m_vOutputs) {
-            o->m_prerenderSurface.reset();
-            o->m_sessionLockSurface.reset();
-        }
-        exit(1);
+        // Not exit(), static destructors would destroy the prerendered widgets after what they depend on
+        std::fflush(nullptr);
+        _exit(1);
     }
 
     g_pAuth->start();

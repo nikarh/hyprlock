@@ -1,0 +1,14 @@
+[Unit]
+Description=Preloaded hyprlock, locks right away when hyprlock-client asks for it
+ConditionEnvironment=WAYLAND_DISPLAY
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprlock --standby
+# It exits after the unlock, and when the outputs or the config change
+Restart=always
+RestartSec=300ms
+# The compositor is gone
+RestartPreventExitStatus=75
+Slice=session.slice

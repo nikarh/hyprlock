@@ -30,7 +30,7 @@ struct SDMABUFModifier {
 
 class CHyprlock {
   public:
-    CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int gracePeriod, const bool greeter);
+    CHyprlock(std::string_view wlDisplay, const bool immediateRender, const int gracePeriod, const bool greeter, const bool standby);
     ~CHyprlock();
 
     void                       run();
@@ -49,7 +49,8 @@ class CHyprlock {
     void                       onFadeInFinished();
 
     ASP<CTimer>                addTimer(const std::chrono::system_clock::duration& timeout, std::function<void(ASP<CTimer> self, void* data)> cb_, void* data, bool force = false);
-    void                       processTimers();
+    // Also calls the ones that are due in less than `ahead`
+    void                             processTimers(std::chrono::system_clock::duration ahead = {});
 
     void                       enqueueForceUpdateTimers();
 
@@ -99,10 +100,16 @@ class CHyprlock {
     bool                             m_bImmediateRender   = false;
     bool                             m_greeter            = false;
     bool                             m_screencopyRequired = false;
+    bool                             m_standby            = false;
+
+    // Empty for the one from the environment
+    std::string                      m_displayName = "";
 
     std::string                      m_sCurrentDesktop = "";
 
     //
+    void                                  startGrace();
+    int                                   m_graceSeconds = 0;
     std::chrono::system_clock::time_point m_tGraceEnds;
     Vector2D                              m_vLastEnterCoords = {};
     WP<COutput>                           m_focusedOutput;
@@ -136,6 +143,14 @@ class CHyprlock {
     void             createPrelockSurfaces();
     void             prerender();
     void             waitForFrame();
+
+    // --standby: everything is loaded and drawn, returns when hyprlock-client asks to lock. Exits when what was loaded is
+    // outdated, to be started again.
+    void waitForRequest();
+    // What the surfaces and the widgets were created for
+    std::string describeOutputs();
+    std::string describeFiles();
+    std::string m_loadedFiles;
     // Dispatches wayland events and timers until the condition holds. Returns false on a timeout.
     bool             dispatchUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout);
 

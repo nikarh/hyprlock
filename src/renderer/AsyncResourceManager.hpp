@@ -52,11 +52,15 @@ class CAsyncResourceManager {
     void          unloadById(ResourceID id);
 
     void          enqueueStaticAssets();
+    // Widgets only use screencopy frames that are known when they are created
+    void          reserveScreencopyFrames();
     void          enqueueScreencopyFrames();
     void          screencopyToTexture(const CScreencopyFrame& scFrame);
     void          gatherInitialResources(wl_display* display);
 
     bool          checkIdPresent(ResourceID id);
+    // Whether something is still being loaded
+    bool pending();
 
   private:
     // Returns whether or not the id was already requested.

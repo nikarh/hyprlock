@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <print>
+#include <sys/socket.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -27,7 +28,7 @@ static void printVersion() {
 // and exits, with 1 if the child fails before.
 static int daemonize() {
     int fds[2];
-    if (pipe2(fds, O_CLOEXEC) != 0)
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0)
         return -1;
 
     const auto PID = fork();
@@ -70,6 +71,7 @@ int main(int argc, char** argv, char** envp) {
     ASSERT(argParser.registerBoolOption("immediate-render", "", "Draw background immediately (Don't wait for resources)").has_value());
     ASSERT(argParser.registerBoolOption("no-fade-in", "", "Disable the fade-in animation").has_value());
     ASSERT(argParser.registerBoolOption("daemonize", "", "Return once the session is locked, and keep running in the background").has_value());
+    ASSERT(argParser.registerBoolOption("standby", "", "Load everything, and lock once when hyprlock-client asks for it").has_value());
     ASSERT(argParser.registerBoolOption("greeter", "", "Log in through greetd, as its greeter, instead of unlocking").has_value());
     ASSERT(argParser.registerStringOption("display", "", "Specify the Wayland display to connect to").has_value());
     ASSERT(argParser.registerIntOption("immediate", "", "[Deprecated] (Use \"--grace 0\" instead)").has_value());
@@ -108,6 +110,7 @@ int main(int argc, char** argv, char** envp) {
     bool noFadeIn        = argParser.getBool("no-fade-in").value_or(false);
 
     const bool greeter = argParser.getBool("greeter").value_or(false);
+    const bool standby = argParser.getBool("standby").value_or(false) && !greeter;
     if (greeter) {
         graceSeconds = 0;
         if (!getenv("GREETD_SOCK")) {
@@ -118,7 +121,7 @@ int main(int argc, char** argv, char** envp) {
 
     // Before anything starts threads or connects to the compositor
     int lockedFd = -1;
-    if (argParser.getBool("daemonize").value_or(false) && !greeter) {
+    if (argParser.getBool("daemonize").value_or(false) && !greeter && !standby) {
         lockedFd = daemonize();
         if (lockedFd < 0) {
             Log::logger->log(Log::CRIT, "Couldn't start in the background");
@@ -149,7 +152,7 @@ int main(int argc, char** argv, char** envp) {
         g_pConfigManager->m_AnimationTree.setConfigForNode("fadeIn", false, 0.f, "default");
 
     try {
-        g_pHyprlock = makeUnique<CHyprlock>(argParser.getString("display").value_or(""), immediateRender, graceSeconds, greeter);
+        g_pHyprlock = makeUnique<CHyprlock>(argParser.getString("display").value_or(""), immediateRender, graceSeconds, greeter, standby);
         g_pHyprlock->notifyWhenLocked(lockedFd);
         g_pHyprlock->run();
     } catch (const std::exception& ex) {

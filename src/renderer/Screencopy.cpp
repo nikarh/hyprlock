@@ -56,6 +56,7 @@ void CScreencopyFrame::capture(SP<COutput> pOutput) {
         Log::logger->log(Log::ERR, "[sc] wlrOnFailed for {}", (void*)r);
 
         m_frame.reset();
+        m_failed = true;
     });
 
     m_sc->setReady([this](CCZwlrScreencopyFrameV1* r, uint32_t, uint32_t, uint32_t) {

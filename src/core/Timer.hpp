@@ -9,7 +9,7 @@ class CTimer {
     CTimer(std::chrono::system_clock::duration timeout, std::function<void(ASP<CTimer> self, void* data)> cb_, void* data_, bool force);
 
     void  cancel();
-    bool  passed();
+    bool  passed(std::chrono::system_clock::duration ahead = {});
     bool  canForceUpdate();
 
     float leftMs();

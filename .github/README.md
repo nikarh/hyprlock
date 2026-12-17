@@ -128,6 +128,10 @@ program anyway, but the ones of graphics drivers aren't. The commands from the c
 
 Without setgid none of this does anything.
 
+The login screen doesn't need it, and is better off without: graphics drivers ignore `XDG_CACHE_HOME` for a setgid
+program, so its shaders are compiled at every boot if the greeter's user has no home. Start it with
+`setpriv --no-new-privs hyprlock --greeter`.
+
 ## Fingerprint reader
 
 - It doesn't freeze the lock screen. Starting fprintd blocked it for about 400 ms, stopping a scan blocked it until the

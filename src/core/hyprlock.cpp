@@ -1,5 +1,6 @@
 #include "hyprlock.hpp"
 #include "../helpers/Log.hpp"
+#include "../helpers/Privileges.hpp"
 #include "../helpers/MiscFunctions.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../renderer/Renderer.hpp"
@@ -77,6 +78,7 @@ CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, con
         m_loadedFiles = describeFiles();
 
     m_sWaylandState.display = wl_display_connect(wlDisplay.empty() ? nullptr : std::string{wlDisplay}.c_str());
+    Privileges::drop();
     if (!m_sWaylandState.display && m_standby) {
         Log::logger->log(Log::CRIT, "Couldn't connect to a wayland compositor");
         _exit(Standby::EXIT_NO_COMPOSITOR);

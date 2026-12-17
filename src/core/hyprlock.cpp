@@ -349,6 +349,11 @@ void CHyprlock::run() {
                 return;
             m_sWaylandState.hyprlandSurface =
                 makeShared<CCHyprlandSurfaceManagerV1>((wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &hyprland_surface_manager_v1_interface, 1));
+        } else if (IFACE == wp_alpha_modifier_v1_interface.name) {
+            static const auto COMPOSITORFADE = g_pConfigManager->getValue<Hyprlang::INT>("general:compositor_fade");
+            if (!*COMPOSITORFADE)
+                return;
+            m_sWaylandState.alphaModifier = makeShared<CCWpAlphaModifierV1>((wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &wp_alpha_modifier_v1_interface, 1));
         } else if (IFACE == zwlr_screencopy_manager_v1_interface.name)
             m_sWaylandState.screencopy =
                 makeShared<CCZwlrScreencopyManagerV1>((wl_proxy*)wl_registry_bind((wl_registry*)r->resource(), name, &zwlr_screencopy_manager_v1_interface, 3));
@@ -381,7 +386,7 @@ void CHyprlock::run() {
         exit(1);
     }
 
-    if (m_sWaylandState.hyprlandSurface) {
+    if (m_sWaylandState.hyprlandSurface || m_sWaylandState.alphaModifier) {
         // Fade the live compositor scene instead of a captured desktop frame.
         // An explicit background:path=screenshot still needs its image.
         m_screencopyRequired = screencopyRequired(false);
@@ -432,7 +437,9 @@ void CHyprlock::run() {
     prerender();
     if (m_standby)
         waitForRequest();
-    waitForFrame();
+    // With its own fade the compositor shows the desktop until the first frame is there, no matter when that is
+    if (!m_sWaylandState.alphaModifier)
+        waitForFrame();
 
     // Failed to lock the session
     if (!acquireSessionLock()) {
@@ -589,12 +596,13 @@ void CHyprlock::run() {
 }
 
 void CHyprlock::fadeOutAndUnlock() {
-    m_fadeOutOrTerminate = true;
-
     if (!m_sLockState.locked) {
-        Log::logger->log(Log::WARN, "Unlock called, but not locked yet. This can happen when dpms is off during the grace period.");
+        Log::logger->log(Log::INFO, "Unlock called, but not locked yet. Unlocking once it is");
+        m_sLockState.unlock = true;
         return;
     }
+
+    m_fadeOutOrTerminate = true;
 
     g_pRenderer->startFadeOut(true);
 
@@ -680,7 +688,8 @@ void CHyprlock::repeatKey(xkb_keysym_t sym) {
 }
 
 void CHyprlock::onKey(uint32_t key, bool down) {
-    if (!m_sLockState.locked)
+    // Not only once it's locked, which can be after the fade. Keys for the lock screen come before that
+    if (!m_lockAquired)
         return;
 
     if (down && std::chrono::system_clock::now() < m_tGraceEnds) {
@@ -865,7 +874,8 @@ bool CHyprlock::dispatchUntil(const std::function<bool()>& condition, std::chron
 // Compositors may blank the outputs as soon as they get the lock request (sway does) until the first lock surface
 // frame. That frame is slow: widgets get created, textures uploaded. So it is rendered before locking.
 void CHyprlock::createPrelockSurfaces() {
-    if (m_bImmediateRender || !m_screencopyRequired || m_sWaylandState.hyprlandSurface || !m_sWaylandState.layerShell || !m_sWaylandState.shm)
+    const bool FADES = m_sWaylandState.alphaModifier || (m_screencopyRequired && !m_sWaylandState.hyprlandSurface);
+    if (m_bImmediateRender || !FADES || !m_sWaylandState.layerShell || !m_sWaylandState.shm)
         return;
 
     for (auto& o : m_vOutputs) {
@@ -1135,6 +1145,9 @@ void CHyprlock::onLockLocked() {
     // In case the fade in never finishes, e.g. because the outputs are off
     if (m_lockedFd >= 0)
         addTimer(std::chrono::seconds(1), [](ASP<CTimer> self, void* data) { g_pHyprlock->notifyLocked(); }, nullptr);
+
+    if (m_sLockState.unlock)
+        fadeOutAndUnlock();
 }
 
 void CHyprlock::notifyWhenLocked(int fd) {
@@ -1201,6 +1214,10 @@ SP<CCWpFractionalScaleManagerV1> CHyprlock::getFractionalMgr() {
 
 SP<CCWpViewporter> CHyprlock::getViewporter() {
     return m_sWaylandState.viewporter;
+}
+
+SP<CCWpAlphaModifierV1> CHyprlock::getAlphaModifier() {
+    return m_sWaylandState.alphaModifier;
 }
 
 SP<CCHyprlandSurfaceManagerV1> CHyprlock::getHyprlandSurfaceMgr() {

@@ -25,6 +25,8 @@ CSessionLockSurface::CSessionLockSurface(const SP<COutput>& pOutput) :
 
     if (const auto manager = g_pHyprlock->getHyprlandSurfaceMgr())
         hyprlandSurface = makeShared<CCHyprlandSurfaceV1>(manager->sendGetHyprlandSurface(surface->resource()));
+    else if (const auto modifier = g_pHyprlock->getAlphaModifier())
+        alphaModifier = makeShared<CCWpAlphaModifierSurfaceV1>(modifier->sendGetSurface(surface->resource()));
 
     static const auto FRACTIONALSCALING = g_pConfigManager->getValue<Hyprlang::INT>("general:fractional_scaling");
     const auto        ENABLE_FSV1       = *FRACTIONALSCALING == 1 || /* auto enable */ (*FRACTIONALSCALING == 2);

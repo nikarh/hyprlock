@@ -6,6 +6,7 @@
 #include "viewporter.hpp"
 #include "fractional-scale-v1.hpp"
 #include "hyprland-surface-v1.hpp"
+#include "alpha-modifier-v1.hpp"
 #include "../helpers/Math.hpp"
 #include <wayland-egl.h>
 #include <EGL/egl.h>
@@ -54,6 +55,7 @@ class CSessionLockSurface {
     SP<CCWpFractionalScaleV1>     fractional      = nullptr;
     SP<CCWpViewport>              viewport        = nullptr;
     SP<CCHyprlandSurfaceV1>       hyprlandSurface = nullptr;
+    SP<CCWpAlphaModifierSurfaceV1> alphaModifier  = nullptr;
 
     bool                          needsFrame = false;
     bool                          m_prepared = false;

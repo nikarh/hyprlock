@@ -218,9 +218,11 @@ CRenderer::SRenderFeedback CRenderer::renderLock(const CSessionLockSurface& surf
     SRenderFeedback feedback;
     // Surface-wide opacity also fades the compositor's backdrop blur. Render
     // widgets at full global opacity to avoid applying the fade twice.
-    const float WIDGETOPACITY = surf.hyprlandSurface ? 1.F : opacity->value();
+    const float WIDGETOPACITY = surf.hyprlandSurface || surf.alphaModifier ? 1.F : opacity->value();
     if (surf.hyprlandSurface)
         surf.hyprlandSurface->sendSetOpacity(wl_fixed_from_double(std::clamp(opacity->value(), 0.F, 1.F)));
+    else if (surf.alphaModifier)
+        surf.alphaModifier->sendSetMultiplier(sc<uint32_t>(std::clamp<double>(opacity->value(), 0.0, 1.0) * UINT32_MAX));
 
     // render widgets
     const auto WIDGETS = getOrCreateWidgetsFor(surf);

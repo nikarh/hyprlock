@@ -159,6 +159,7 @@ protocolnew("stable/linux-dmabuf" "linux-dmabuf-v1" false)
 protocolnew("staging/fractional-scale" "fractional-scale-v1" false)
 protocolnew("stable/viewporter" "viewporter" false)
 protocolnew("staging/cursor-shape" "cursor-shape-v1" false)
+protocolnew("staging/alpha-modifier" "alpha-modifier-v1" false)
 protocolnew("stable/tablet" "tablet-v2" false)
 
 # Locks with a running hyprlock --standby

@@ -6,6 +6,7 @@
 #include "ext-session-lock-v1.hpp"
 #include "fractional-scale-v1.hpp"
 #include "wlr-screencopy-unstable-v1.hpp"
+#include "alpha-modifier-v1.hpp"
 #include "linux-dmabuf-v1.hpp"
 #include "viewporter.hpp"
 #include "hyprland-surface-v1.hpp"
@@ -84,6 +85,7 @@ class CHyprlock {
     SP<CCWpFractionalScaleManagerV1> getFractionalMgr();
     SP<CCWpViewporter>               getViewporter();
     SP<CCHyprlandSurfaceManagerV1>   getHyprlandSurfaceMgr();
+    SP<CCWpAlphaModifierV1>          getAlphaModifier();
     SP<CCZwlrScreencopyManagerV1>    getScreencopy();
     SP<CCZwlrLayerShellV1>           getLayerShell();
     SP<CCWlShm>                      getShm();
@@ -169,6 +171,7 @@ class CHyprlock {
         SP<CCWpFractionalScaleManagerV1> fractional      = nullptr;
         SP<CCWpViewporter>               viewporter      = nullptr;
         SP<CCHyprlandSurfaceManagerV1>   hyprlandSurface = nullptr;
+        SP<CCWpAlphaModifierV1>          alphaModifier   = nullptr;
         SP<CCZwlrScreencopyManagerV1>    screencopy      = nullptr;
         SP<CCZwlrLayerShellV1>           layerShell      = nullptr;
         SP<CCWlShm>                      shm             = nullptr;
@@ -179,6 +182,7 @@ class CHyprlock {
     struct {
         SP<CCExtSessionLockV1> lock   = nullptr;
         bool                   locked = false;
+        bool                   unlock = false; // as soon as it's locked
     } m_sLockState;
 
     struct {

@@ -2,7 +2,6 @@
 #include "config/ConfigManager.hpp"
 #include "core/hyprlock.hpp"
 #include "helpers/Log.hpp"
-#include "helpers/Privileges.hpp"
 #include "core/AnimationManager.hpp"
 
 #include <cerrno>
@@ -52,8 +51,6 @@ static int daemonize() {
 }
 
 int main(int argc, char** argv, char** envp) {
-    Privileges::cleanEnvironment();
-
 #ifdef __linux__
     // Passwords are typed here: no core dumps, which the user's other processes could cause and read, and no ptrace or
     // /proc/<pid>/mem for them. Programs that hyprlock starts are not affected.

@@ -15,7 +15,6 @@ It's based on the latest hyprlock **release**, now 0.9.8.
 | [Standby](#standby) | locks in about 30 ms |
 | [Login screen](#login-screen) | a greetd greeter that looks like the lock screen |
 | [Closed to other programs](#closed-to-other-programs) | passwords are wiped, its memory can't be read |
-| [Hidden windows](#hidden-windows) | can be setgid, so that sway can tell it from other programs |
 | [Fingerprint reader](#fingerprint-reader) | doesn't freeze the screen, works after sleep |
 
 On Arch it's `hyprlock-nikarh-git` in [my pacman repository](https://github.com/nikarh/arch-repo).
@@ -38,6 +37,20 @@ animations {
 }
 ```
 
+**`compositor_fade`**, on [my sway](https://github.com/nikarh/sway#a-lock-screen-that-fades), fades over the live desktop
+instead of a picture of it:
+
+```
+general {
+    compositor_fade = true
+}
+```
+
+hyprlock only changes its own opacity, with `wp_alpha_modifier_v1`, and sway keeps the desktop visible behind it until the
+fade is over. So it takes no screenshot, and windows that sway hides from those look right in the fade. It's for the
+lock screen, not for the login screen: that one fades from a picture of the boot splash. Other compositors may show
+black behind it.
+
 It also starts faster. It doesn't wait 100 ms for resources that are already loaded, loads text and images together, and
 starts with the images before EGL. Plain shapes and scaled backgrounds need no framebuffer of the size of the screen.
 
@@ -54,7 +67,7 @@ exec swayidle -w before-sleep 'hyprlock --daemonize'
 
 `hyprlock --standby` loads everything and draws the first frame in advance, then waits. `hyprlock-client` asks it to
 lock, which takes about 30 ms, and returns once the session is locked. Most of that is the wait for the compositor that
-avoids the black flash.
+avoids the black flash, which `compositor_fade` doesn't need.
 
 ```
 # sway's config
@@ -100,37 +113,6 @@ It has no fingerprint login, no X11 sessions and no field for a user name that i
   something else happened to overwrite them.
 - Other programs can't read its memory, not even through a core dump of a crash they caused. The downside: there is no
   core dump to debug a crash with. To get one, remove the `PR_SET_DUMPABLE` calls.
-
-## Hidden windows
-
-**Why:** [my sway](https://github.com/nikarh/sway#hidden-windows) can hide a window from screenshots. hyprlock starts from
-a picture of the desktop, so that window would be a black box in the fade.
-
-Sway makes an exception for a program that it can tell from all others, by its group. The Arch package sets that up, by
-hand it's:
-
-```sh
-groupadd --system hyprlock
-chown root:hyprlock /usr/bin/hyprlock
-chmod 2755 /usr/bin/hyprlock
-```
-
-```
-# /etc/sway/permissions
-program /usr/bin/hyprlock {
-    allow capture
-}
-```
-
-hyprlock has the group only while it connects to the compositor, so the commands in its config never do. Before that it
-removes the environment variables that could load someone else's code into it. `LD_PRELOAD` is ignored for such a
-program anyway, but the ones of graphics drivers aren't. The commands from the config still get these variables, only `LD_*` ones are gone.
-
-Without setgid none of this does anything.
-
-The login screen doesn't need it, and is better off without: graphics drivers ignore `XDG_CACHE_HOME` for a setgid
-program, so its shaders are compiled at every boot if the greeter's user has no home. Start it with
-`setpriv --no-new-privs hyprlock --greeter`.
 
 ## Fingerprint reader
 

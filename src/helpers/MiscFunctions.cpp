@@ -1,5 +1,4 @@
 #include "MiscFunctions.hpp"
-#include "Privileges.hpp"
 #include "Log.hpp"
 
 #include <algorithm>
@@ -143,14 +142,8 @@ int createPoolFile(size_t size, std::string& name) {
     return FD;
 }
 
-static void restoreEnvironment(CProcess& proc) {
-    for (const auto& [name, value] : Privileges::removedEnvironment())
-        proc.addEnv(name, value);
-}
-
 std::string spawnSync(const std::string& cmd) {
     CProcess proc("/bin/sh", {"-c", cmd});
-    restoreEnvironment(proc);
     if (!proc.runSync()) {
         Log::logger->log(Log::ERR, "Failed to run \"{}\"", cmd);
         return "";
@@ -164,7 +157,6 @@ std::string spawnSync(const std::string& cmd) {
 
 void spawnAsync(const std::string& cmd) {
     CProcess proc("/bin/sh", {"-c", cmd});
-    restoreEnvironment(proc);
     if (!proc.runAsync())
         Log::logger->log(Log::ERR, "Failed to start \"{}\"", cmd);
 }

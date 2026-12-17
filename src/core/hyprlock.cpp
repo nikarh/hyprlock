@@ -31,6 +31,9 @@
 #include <sdbus-c++/sdbus-c++.h>
 #include <hyprutils/os/Process.hpp>
 #include <malloc.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 using namespace Hyprutils::OS;
 
@@ -76,7 +79,17 @@ CHyprlock::CHyprlock(std::string_view wlDisplay, const bool immediateRender, con
     if (m_standby)
         m_loadedFiles = describeFiles();
 
+#ifdef __linux__
+    // My sway checks that this is the real hyprlock, which needs /proc/<pid>/ns. That's closed along with the memory, see
+    // main(), but there's no password in it yet. After the roundtrip sway is done with it
+    prctl(PR_SET_DUMPABLE, 1);
+#endif
     m_sWaylandState.display = wl_display_connect(wlDisplay.empty() ? nullptr : std::string{wlDisplay}.c_str());
+#ifdef __linux__
+    if (m_sWaylandState.display)
+        wl_display_roundtrip(m_sWaylandState.display);
+    prctl(PR_SET_DUMPABLE, 0);
+#endif
     if (!m_sWaylandState.display && m_standby) {
         Log::logger->log(Log::CRIT, "Couldn't connect to a wayland compositor");
         _exit(Standby::EXIT_NO_COMPOSITOR);

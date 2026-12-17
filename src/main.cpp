@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #ifdef __linux__
+#include <sys/auxv.h>
 #include <sys/prctl.h>
 #endif
 #include <string_view>
@@ -56,6 +57,11 @@ int main(int argc, char** argv, char** envp) {
     // /proc/<pid>/mem for them. Programs that hyprlock starts are not affected.
     if (prctl(PR_SET_DUMPABLE, 0) != 0)
         std::println(stderr, "Can't turn off core dumps, other processes may be able to read the password");
+
+    // libwayland prints every key with it. Not for someone who starts the real lock screen to read along: with an AppArmor
+    // profile of its own ("Px") the linker ignores its variables for the same reason
+    if (getauxval(AT_SECURE))
+        unsetenv("WAYLAND_DEBUG");
 #endif
 
     std::vector<const char*>        args(argv, argv + argc);

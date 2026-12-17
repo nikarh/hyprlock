@@ -113,6 +113,9 @@ It has no fingerprint login, no X11 sessions and no field for a user name that i
   something else happened to overwrite them.
 - Other programs can't read its memory, not even through a core dump of a crash they caused. The downside: there is no
   core dump to debug a crash with. To get one, remove the `PR_SET_DUMPABLE` calls.
+- [My sway](https://github.com/nikarh/sway#only-one-lock-screen) can refuse every other lock screen. It recognizes this one
+  by its AppArmor profile, which also keeps the code of others out of it. With such a profile (`Px`), `WAYLAND_DEBUG` does
+  nothing: it would print the typed keys.
 
 ## Fingerprint reader
 

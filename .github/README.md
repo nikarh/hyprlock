@@ -7,7 +7,7 @@ problems with this fork there.
 
 It's based on the latest hyprlock **release**, now 0.9.8.
 
-![Locking and unlocking](https://raw.githubusercontent.com/nikarh/hyprlock/media/lock.gif)
+![Locking and unlocking](https://raw.githubusercontent.com/nikarh/hyprlock/media/lock.webp)
 
 | Feature | In short |
 |---|---|
